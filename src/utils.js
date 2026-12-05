@@ -37,6 +37,20 @@ export function isHcnsDepartment(department) {
   return ['phong hcns', 'hcns', 'nhan su', 'phong nhan su', 'hanh chinh nhan su', 'hr'].includes(key);
 }
 
+export function isBgdDepartment(department) {
+  const key = String(department || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return ['ban giam doc', 'bgd', 'ban lanh dao', 'tong giam doc'].includes(key);
+}
+
+export function canAccessAuditLogs(user) {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  if (isBgdDepartment(user.department)) return true;
+  if (isHcnsDepartment(user.department)) return true;
+  return false;
+}
+
 export function yieldToMain() {
   if (typeof window !== 'undefined' && window.scheduler && typeof window.scheduler.yield === 'function') {
     return window.scheduler.yield();

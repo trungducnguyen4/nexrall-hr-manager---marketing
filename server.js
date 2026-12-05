@@ -7,6 +7,7 @@ import { AttendanceController } from './server/controllers/attendance.controller
 import { LeaveController } from './server/controllers/leave.controller.js';
 import { AuditController } from './server/controllers/audit.controller.js';
 import { logSecurityEvent, isMonitoredActor } from './server/services/security-audit.service.js';
+import { ensureEnterpriseAuditSchema, recordAuditEvent } from './server/services/audit-log.service.js';
 import { handleAiRoutes } from './server/controllers/ai.controller.js';
 import { handleInvoiceRoutes } from './server/controllers/invoices.controller.js';
 import { handleAnnouncementRoutes } from './server/controllers/announcements.controller.js';
@@ -518,6 +519,7 @@ export async function migrate(env) {
   try { await ensureChatInteractionSchema(env); } catch (error) { console.error('Chat interaction schema check failed', error); }
   try { await ensureTaskCompletionSubscriptionsSchema(env); } catch (error) { console.error('Task completion subscriptions schema check failed', error); }
   try { await ensurePerformanceIndexes(env); } catch (error) { console.error('Performance indexes check failed', error); }
+  try { await ensureEnterpriseAuditSchema(env); } catch (error) { console.error('Enterprise audit schema check failed', error); }
   try { await env.DB.exec(`CREATE TABLE IF NOT EXISTS dissolved_conversations (
     conversation_id INTEGER PRIMARY KEY,
     dissolved_by INTEGER NOT NULL,
@@ -3358,6 +3360,7 @@ export async function handle(request, env, ctx) {
   if (dbAdminTableMatch && request.method === 'POST') {
     if (!isAdmin) return json({ error: 'Khong co quyen' }, 403);
     const table = dbAdminTableMatch[1];
+    if (table === 'audit_logs') return json({ error: 'Nhật ký kiểm toán là dữ liệu bất biến, không được phép thêm/sửa/xóa thủ công' }, 403);
     const meta = await dbAdminMeta(table);
     if (!meta) return json({ error: 'Bang khong duoc phep quan tri' }, 404);
     const body = await request.json().catch(() => ({}));
@@ -3366,28 +3369,74 @@ export async function handle(request, env, ctx) {
     const placeholders = cols.map(() => '?').join(',');
     const r = await env.DB.prepare(`INSERT INTO "${table}" (${cols.map(c => `"${c}"`).join(',')}) VALUES (${placeholders})`)
       .bind(...cols.map(c => dbAdminValue(body[c]))).run();
+    await recordAuditEvent(env, {
+      category: 'db_admin',
+      action: 'db_admin.row_inserted',
+      severity: 'critical',
+      status: 'success',
+      actor: me,
+      target_type: table,
+      target_id: r.meta?.last_row_id,
+      target_label: `${table} #${r.meta?.last_row_id || ''}`,
+      summary: `${me?.full_name} chèn trực tiếp bản ghi mới vào bảng CSDL "${table}"`,
+      after: body,
+      request,
+    });
     return json({ ok: true, id: r.meta?.last_row_id || null });
   }
 
   if (dbAdminRowMatch && request.method === 'PUT') {
     if (!isAdmin) return json({ error: 'Khong co quyen' }, 403);
     const table = dbAdminRowMatch[1];
+    if (table === 'audit_logs') return json({ error: 'Nhật ký kiểm toán là dữ liệu bất biến, không được phép chỉnh sửa' }, 403);
     const meta = await dbAdminMeta(table);
     if (!meta) return json({ error: 'Bang khong duoc phep quan tri' }, 404);
+    const rowPk = decodeURIComponent(dbAdminRowMatch[2]);
+    const beforeRow = await env.DB.prepare(`SELECT * FROM "${table}" WHERE "${meta.pk}"=?`).bind(rowPk).first().catch(() => null);
     const body = await request.json().catch(() => ({}));
     const cols = dbAdminWriteColumns(meta, body);
     if (!cols.length) return json({ error: 'Khong co cot hop le de cap nhat' }, 400);
     await env.DB.prepare(`UPDATE "${table}" SET ${cols.map(c => `"${c}"=?`).join(',')} WHERE "${meta.pk}"=?`)
-      .bind(...cols.map(c => dbAdminValue(body[c])), decodeURIComponent(dbAdminRowMatch[2])).run();
+      .bind(...cols.map(c => dbAdminValue(body[c])), rowPk).run();
+    await recordAuditEvent(env, {
+      category: 'db_admin',
+      action: 'db_admin.row_updated',
+      severity: 'critical',
+      status: 'success',
+      actor: me,
+      target_type: table,
+      target_id: rowPk,
+      target_label: `${table} #${rowPk}`,
+      summary: `${me?.full_name} chỉnh sửa trực tiếp bảng CSDL "${table}" tại khóa chính ${rowPk}`,
+      before: beforeRow,
+      after: body,
+      request,
+    });
     return json({ ok: true });
   }
 
   if (dbAdminRowMatch && request.method === 'DELETE') {
     if (!isAdmin) return json({ error: 'Khong co quyen' }, 403);
     const table = dbAdminRowMatch[1];
+    if (table === 'audit_logs') return json({ error: 'Nhật ký kiểm toán là dữ liệu bất biến, không được phép xóa' }, 403);
     const meta = await dbAdminMeta(table);
     if (!meta) return json({ error: 'Bang khong duoc phep quan tri' }, 404);
-    await env.DB.prepare(`DELETE FROM "${table}" WHERE "${meta.pk}"=?`).bind(decodeURIComponent(dbAdminRowMatch[2])).run();
+    const rowPk = decodeURIComponent(dbAdminRowMatch[2]);
+    const beforeRow = await env.DB.prepare(`SELECT * FROM "${table}" WHERE "${meta.pk}"=?`).bind(rowPk).first().catch(() => null);
+    await env.DB.prepare(`DELETE FROM "${table}" WHERE "${meta.pk}"=?`).bind(rowPk).run();
+    await recordAuditEvent(env, {
+      category: 'db_admin',
+      action: 'db_admin.row_deleted',
+      severity: 'critical',
+      status: 'success',
+      actor: me,
+      target_type: table,
+      target_id: rowPk,
+      target_label: `${table} #${rowPk}`,
+      summary: `${me?.full_name} xóa trực tiếp bản ghi bảng CSDL "${table}" tại khóa chính ${rowPk}`,
+      before: beforeRow,
+      request,
+    });
     return json({ ok: true });
   }
 
@@ -3728,7 +3777,7 @@ export async function handle(request, env, ctx) {
   }
   const revealMatch = path.match(/^\/api\/assets\/(\d+)\/reveal-credential$/);
   if (revealMatch && request.method === 'POST') {
-    return AssetsController.revealCredential({ env, me }, parseInt(revealMatch[1]));
+    return AssetsController.revealCredential({ env, request, me }, parseInt(revealMatch[1]));
   }
   const assetHistoryMatch = path.match(/^\/api\/assets\/(\d+)\/history$/);
   if (assetHistoryMatch && request.method === 'GET') {
@@ -3741,7 +3790,7 @@ export async function handle(request, env, ctx) {
       return AssetsController.update({ env, request, me }, aid);
     }
     if (request.method === 'DELETE') {
-      return AssetsController.delete({ env, me }, aid);
+      return AssetsController.delete({ env, request, me }, aid);
     }
   }
 
@@ -3953,13 +4002,40 @@ export async function handle(request, env, ctx) {
   }
   if (path === '/api/settings' && request.method === 'PUT') {
     if (!isAdmin) return json({ error: 'Không có quyền' }, 403);
+    const beforeRows = await env.DB.prepare('SELECT setting_key,setting_value FROM settings').all().then(r => r.results || []).catch(() => []);
+    const beforeMap = Object.fromEntries(beforeRows.map(r => [r.setting_key, r.setting_value]));
     const b = await request.json();
     await env.DB.batch(
       Object.entries(b).map(([k,v]) =>
         env.DB.prepare('INSERT OR REPLACE INTO settings (setting_key,setting_value) VALUES (?,?)').bind(k, String(v))
       )
     );
+    await recordAuditEvent(env, {
+      category: 'system',
+      action: 'settings.updated',
+      severity: 'warning',
+      status: 'success',
+      actor: me,
+      target_type: 'settings',
+      target_label: 'Cấu hình hệ thống',
+      summary: `${me?.full_name} thay đổi tham số cấu hình hệ thống (${Object.keys(b).join(', ')})`,
+      before: beforeMap,
+      after: b,
+      request,
+    });
     return json({ ok: true });
+  }
+
+  // ── ENTERPRISE AUDIT LOGS (5-Tier Role Matrix: Admin, BGD, HCNS) ──
+  if (path === '/api/audit-logs' && request.method === 'GET') {
+    return AuditController.listEnterpriseLogs({ env, request, isAdmin, me }, { isBgd, isHcns });
+  }
+  if (path === '/api/audit-logs/export.csv' && request.method === 'GET') {
+    return AuditController.exportEnterpriseLogsCsv({ env, request, isAdmin, me }, { isBgd, isHcns });
+  }
+  const auditDetailMatch = path.match(/^\/api\/audit-logs\/(\d+)$/);
+  if (auditDetailMatch && request.method === 'GET') {
+    return AuditController.getEnterpriseLogDetail({ env, request, isAdmin, me }, Number(auditDetailMatch[1]), { isBgd, isHcns });
   }
 
   // ── BACKUP & DISASTER RECOVERY ───────────────────────────────────
@@ -3988,6 +4064,19 @@ export async function handle(request, env, ctx) {
       const backupResult = await runMonthlyBackup(env, {
         manual: true,
         triggeredBy: `${me.full_name} (${me.employee_code || me.id})`,
+      });
+      await recordAuditEvent(env, {
+        category: 'system',
+        action: 'backup.created',
+        severity: 'warning',
+        status: 'success',
+        actor: me,
+        target_type: 'backup',
+        target_id: backupResult?.key,
+        target_label: backupResult?.filename || 'Bản sao lưu D1',
+        summary: `${me?.full_name} khởi tạo bản sao lưu cơ sở dữ liệu thủ công lên R2`,
+        after: { key: backupResult?.key, size: backupResult?.size },
+        request,
       });
       return json({ ok: true, backup: backupResult });
     } catch (e) {

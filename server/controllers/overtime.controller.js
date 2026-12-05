@@ -1,4 +1,5 @@
 import { json, err } from '../lib/response.js';
+import { recordAuditEvent } from '../services/audit-log.service.js';
 import {
   listOvertimeRequests,
   createOvertimeRequest,
@@ -44,6 +45,19 @@ export const OvertimeController = {
     const note = String(b.review_note || '').trim();
     const result = await actionOvertimeRequest(env, me, id, action, { note, approvedMinutesInput: b.approved_minutes }, options);
     if (result.error) return err(result.status || 400, result.error);
+    await recordAuditEvent(env, {
+      category: 'overtime',
+      action: `overtime.request_${action}`,
+      severity: action === 'reject' ? 'warning' : 'info',
+      status: 'success',
+      actor: me,
+      target_type: 'overtime_request',
+      target_id: id,
+      target_label: `Đơn OT #${id}`,
+      summary: `${me?.full_name} ${action === 'approve' ? 'phê duyệt' : 'từ chối'} yêu cầu làm thêm giờ #${id}${b.approved_minutes ? ` (${b.approved_minutes} phút)` : ''}`,
+      after: { action, approved_minutes: b.approved_minutes, note },
+      request,
+    });
     return json(result);
   },
 
@@ -94,6 +108,19 @@ export const OvertimeController = {
     const note = String(b.review_note || '').trim();
     const result = await decisionOvertimeForm(env, me, formId, { action, note, itemDecisions: b.items }, options);
     if (result.error) return err(result.status || 400, result.error);
+    await recordAuditEvent(env, {
+      category: 'overtime',
+      action: `overtime.form_${action}`,
+      severity: action === 'reject' ? 'warning' : 'info',
+      status: 'success',
+      actor: me,
+      target_type: 'overtime_form',
+      target_id: formId,
+      target_label: `Bảng kê OT #${formId}`,
+      summary: `${me?.full_name} ${action === 'approve' ? 'phê duyệt' : 'từ chối'} bảng kê OT tháng #${formId}`,
+      after: { action, note },
+      request,
+    });
     return json(result);
   }
 };

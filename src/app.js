@@ -1,11 +1,11 @@
 // ════════════════════════════════════════════════
 //  HR Manager — Main App Entry
 // ════════════════════════════════════════════════
-import { api, setToken, loadToken, getToken, clearCache } from './api.js?v=20261005-copilot-stream-v33';
+import { api, setToken, loadToken, getToken, clearCache } from './api.js?v=20261205-audit-logs-v1';
 import { realtime } from './realtime.js';
 import { EventBus } from './event-bus.js';
 import { initNativeShell, verifyBiometricIfAvailable } from './native.js';
-import { setAvatar, toast, initials, avatarColor, closeModal, isHcnsDepartment, roleLabel, yieldToMain, emptyHTML, esc } from './utils.js?v=20260826-role-label-fix-v1';
+import { setAvatar, toast, initials, avatarColor, closeModal, isHcnsDepartment, canAccessAuditLogs, roleLabel, yieldToMain, emptyHTML, esc } from './utils.js?v=20261205-audit-logs-v1';
 import { icon } from './icons.js';
 import { playChatSound, playMentionSound, playTaskSound, isSoundEnabled, toggleSound } from './sound.js';
 import { autoSyncPushSubscription } from './push.js';
@@ -32,6 +32,7 @@ async function getView(name) {
     else if (name === 'kpis')        _viewModules[name] = await import('./views/kpis.js?v=20260730-manual-kpi');
     else if (name === 'notifications') _viewModules[name] = await import('./views/notifications.js?v=20260826-notification-tabs-count-v15');
     else if (name === 'assets')      _viewModules[name] = await import('./views/assets.js?v=20260903-fix-v1');
+    else if (name === 'audit-logs')  _viewModules[name] = await import('./views/audit-logs.js?v=20261205-audit-logs-v1');
     else if (name === 'db-admin')    _viewModules[name] = await import('./views/dbadmin.js');
     else if (name === 'chat')        _viewModules[name] = await import('./views/chat.js?v=20260826-audio-notification-chimes-v20');
     else if (name === 'announcements') _viewModules[name] = await import('./views/announcements.js?v=20260919-announcements-v2');
@@ -675,6 +676,7 @@ function initApp() {
   const adminNav = document.getElementById('admin-nav');
   if (!isManager) adminNav.style.display = 'none';
   else adminNav.style.display = '';
+  document.getElementById('audit-logs-nav-item')?.classList.toggle('hidden', !canAccessAuditLogs(me));
   document.getElementById('db-admin-nav-item')?.classList.toggle('hidden', me.role !== 'admin');
   const alertButton = document.getElementById('employee-alert-button');
   alertButton?.classList.remove('hidden');
@@ -857,6 +859,12 @@ async function route() {
   const path = segments[0] || 'dashboard';
 
   if (path === 'departments' || path === 'recruitment' || path === 'campaigns') {
+    location.hash = '#/dashboard';
+    return;
+  }
+
+  if (path === 'audit-logs' && me && !canAccessAuditLogs(me)) {
+    toast('Bạn không có quyền truy cập màn hình Nhật ký kiểm toán', 'warning');
     location.hash = '#/dashboard';
     return;
   }

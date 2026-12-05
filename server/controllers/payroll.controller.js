@@ -3,6 +3,7 @@
  * Adjustments, Penalty Policies & VietQR Exports
  */
 import { json, err } from '../lib/response.js';
+import { recordAuditEvent } from '../services/audit-log.service.js';
 import {
   ensurePayrollLineChangeLog,
   ensurePayrollDetailSchema,
@@ -162,6 +163,21 @@ export async function handlePayrollRoutes(request, env, me, path, url, options =
       applied,
       skipped,
     }, { actorId: me.id });
+    if (applied > 0) {
+      await recordAuditEvent(env, {
+        category: 'payroll',
+        action: 'payroll.adjustments_applied',
+        severity: 'warning',
+        status: 'success',
+        actor: me,
+        target_type: 'payroll_batch',
+        target_id: month,
+        target_label: `Bảng lương tháng ${month}`,
+        summary: `${me?.full_name} áp dụng ${applied} khoản thưởng/phạt lương cho kỳ ${month}`,
+        after: { month, applied, skipped },
+        request,
+      });
+    }
     return json({ ok: true, month, applied, skipped, errors });
   }
 
@@ -809,6 +825,19 @@ export async function handlePayrollRoutes(request, env, me, path, url, options =
       created,
       updated,
     }, { actorId: me.id });
+    await recordAuditEvent(env, {
+      category: 'payroll',
+      action: 'payroll.payslips_exported',
+      severity: 'warning',
+      status: 'success',
+      actor: me,
+      target_type: 'payroll_batch',
+      target_id: month,
+      target_label: `Phiếu lương kỳ ${month}`,
+      summary: `${me?.full_name} phát hành phiếu lương kỳ ${month} (${created} mới, ${updated} cập nhật)`,
+      after: { month, total: rows.length, created, updated, skipped },
+      request,
+    });
     return json({ ok: true, month, total: rows.length, created, updated, skipped, skippedRows });
     } catch (e) {
       console.error('Export payslips failed', e);
@@ -899,6 +928,20 @@ export async function handlePayrollRoutes(request, env, me, path, url, options =
           net_salary: net,
           changed_lines: normalized.length,
         }, { actorId: me.id });
+        await recordAuditEvent(env, {
+          category: 'payroll',
+          action: 'payroll.line_adjusted',
+          severity: 'warning',
+          status: 'success',
+          actor: me,
+          target_type: 'payroll',
+          target_id: id,
+          target_label: `${current.employee_name || ''} (${current.month || ''})`.trim(),
+          summary: `${me?.full_name} điều chỉnh ${normalized.length} dòng lương của ${current.employee_name || id} kỳ ${current.month || ''}`,
+          before: { base_salary: current.base_salary, allowance: current.allowance, kpi_bonus: current.kpi_bonus, deduction: current.deduction, net_salary: current.net_salary },
+          after: { base_salary: next.base_salary, allowance: next.allowance, kpi_bonus: next.kpi_bonus, deduction: next.deduction, net_salary: net, changes: normalized },
+          request,
+        });
         return json({ ok: true, net_salary: net, changed_lines: normalized.length });
       }
       const changeNote = String(b.change_note || '').trim();
@@ -922,6 +965,20 @@ export async function handlePayrollRoutes(request, env, me, path, url, options =
         id,
         net_salary: net,
       }, { actorId: me.id });
+      await recordAuditEvent(env, {
+        category: 'payroll',
+        action: 'payroll.updated',
+        severity: 'warning',
+        status: 'success',
+        actor: me,
+        target_type: 'payroll',
+        target_id: id,
+        target_label: `${b.employee_name || current.employee_name || ''} (${b.month || current.month || ''})`.trim(),
+        summary: `${me?.full_name} cập nhật bảng lương của ${b.employee_name || current.employee_name || id} — Ghi chú: ${changeNote}`,
+        before: { base_salary: current.base_salary, kpi_bonus: current.kpi_bonus, allowance: current.allowance, deduction: current.deduction, net_salary: current.net_salary },
+        after: { base_salary: b.base_salary || 0, kpi_bonus: b.kpi_bonus || 0, allowance: b.allowance || 0, deduction: b.deduction || 0, net_salary: net, change_note: changeNote },
+        request,
+      });
       return json({ ok: true });
     }
     if (request.method === 'DELETE') {
@@ -940,6 +997,19 @@ export async function handlePayrollRoutes(request, env, me, path, url, options =
       await broadcastAppEvent(env, 'payroll', 'payroll:deleted', {
         id,
       }, { actorId: me.id });
+      await recordAuditEvent(env, {
+        category: 'payroll',
+        action: 'payroll.deleted',
+        severity: 'critical',
+        status: 'success',
+        actor: me,
+        target_type: 'payroll',
+        target_id: id,
+        target_label: `${current.employee_name || ''} (${current.month || ''})`.trim(),
+        summary: `${me?.full_name} xóa dòng bảng lương của ${current.employee_name || id} kỳ ${current.month || ''}`,
+        before: current,
+        request,
+      });
       return json({ ok: true });
     }
   }

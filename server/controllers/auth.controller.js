@@ -1,6 +1,7 @@
 import { json, err } from '../lib/response.js';
 import { AuthService, extractHrToken, resolveSession } from '../services/auth.service.js';
 import { logSecurityEvent, isMonitoredActor } from '../services/security-audit.service.js';
+import { recordAuditEvent } from '../services/audit-log.service.js';
 
 export const AuthController = {
   async login(ctx, rateLimitFn) {
@@ -37,7 +38,35 @@ export const AuthController = {
       });
     }
 
-    if (res.error) return err(res.status || 400, res.error);
+    if (res.error) {
+      await recordAuditEvent(ctx.env, {
+        category: 'auth',
+        action: 'auth.login_failed',
+        severity: 'warning',
+        status: 'failed',
+        actor_email: String(b.login || '').trim(),
+        actor_role: 'anonymous',
+        target_type: 'session',
+        target_label: String(b.login || '').trim(),
+        summary: `Đăng nhập thất bại với định danh "${String(b.login || '').trim()}" (${res.error})`,
+        metadata: { reason: res.error, status_code: res.status || 401 },
+        request: ctx.request,
+      }, ctx.executionCtx);
+      return err(res.status || 400, res.error);
+    }
+
+    await recordAuditEvent(ctx.env, {
+      category: 'auth',
+      action: 'auth.login_success',
+      severity: 'info',
+      status: 'success',
+      actor: res.user,
+      target_type: 'session',
+      target_id: res.user?.id,
+      target_label: `${res.user?.full_name || ''} (${res.user?.employee_code || ''})`.trim(),
+      summary: `${res.user?.full_name || b.login} đăng nhập thành công vào hệ thống`,
+      request: ctx.request,
+    }, ctx.executionCtx);
 
     const loginHeaders = new Headers({
       'Content-Type': 'application/json; charset=utf-8',
@@ -82,6 +111,28 @@ export const AuthController = {
     }
 
     await AuthService.logout(ctx.env, revokeToken);
+
+    if (session) {
+      await recordAuditEvent(ctx.env, {
+        category: 'auth',
+        action: 'auth.logout',
+        severity: 'info',
+        status: 'success',
+        actor: {
+          id: session.uid ?? session.id,
+          full_name: session.full_name,
+          email: session.email,
+          employee_code: session.employee_code,
+          role: session.role,
+          department: session.department,
+        },
+        target_type: 'session',
+        target_id: session.uid ?? session.id,
+        target_label: `${session.full_name || ''} (${session.employee_code || ''})`.trim(),
+        summary: `${session.full_name || session.email} đã đăng xuất khỏi hệ thống`,
+        request: ctx.request,
+      }, ctx.executionCtx);
+    }
 
     const logoutHeaders = new Headers({
       'Content-Type': 'application/json',
@@ -158,7 +209,43 @@ export const AuthController = {
       });
     }
 
-    if (res.error) return err(res.status || 400, res.error);
+    const cpActor = cpSession ? {
+      id: cpUserId,
+      full_name: cpSession.full_name,
+      email: cpSession.email,
+      employee_code: cpSession.employee_code,
+      role: cpSession.role,
+      department: cpSession.department,
+    } : { id: cpUserId };
+
+    if (res.error) {
+      await recordAuditEvent(ctx.env, {
+        category: 'auth',
+        action: 'auth.password_change_failed',
+        severity: 'warning',
+        status: 'failed',
+        actor: cpActor,
+        target_type: 'user',
+        target_id: cpUserId,
+        target_label: cpSession?.full_name || String(cpUserId),
+        summary: `Đổi mật khẩu thất bại cho tài khoản ${cpSession?.full_name || cpUserId}: ${res.error}`,
+        request: ctx.request,
+      }, ctx.executionCtx);
+      return err(res.status || 400, res.error);
+    }
+
+    await recordAuditEvent(ctx.env, {
+      category: 'auth',
+      action: 'auth.password_changed',
+      severity: 'warning',
+      status: 'success',
+      actor: cpActor,
+      target_type: 'user',
+      target_id: cpUserId,
+      target_label: `${cpSession?.full_name || ''} (${cpSession?.employee_code || cpUserId})`.trim(),
+      summary: `${cpSession?.full_name || cpUserId} đã thay đổi mật khẩu đăng nhập`,
+      request: ctx.request,
+    }, ctx.executionCtx);
 
     return json({ ok: true });
   }
