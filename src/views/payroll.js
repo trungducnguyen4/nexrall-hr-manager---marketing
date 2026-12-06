@@ -1935,7 +1935,7 @@ export async function renderPayroll(el, me) {
         tableEl.innerHTML = `
           <div style="padding:32px 16px;text-align:center;">
             ${emptyHTML('creditCard', `Chưa có bảng lương tháng ${formatMonth(month)}`, 'Bấm nút "Đồng bộ bảng lương" để tự động tính lương từ chấm công & hợp đồng.')}
-            ${isAdmin ? `<button class="btn-primary" id="btn-empty-sync-payroll" style="margin-top:14px;">${icon('refreshCw', 'xs')} <span>Đồng bộ bảng lương tháng ${formatMonth(month)}</span></button>` : ''}
+            ${canEditPayroll ? `<button class="btn-primary" id="btn-empty-sync-payroll" style="margin-top:14px;">${icon('refreshCw', 'xs')} <span>Đồng bộ bảng lương tháng ${formatMonth(month)}</span></button>` : ''}
           </div>
         `;
         document.getElementById('btn-empty-sync-payroll')?.addEventListener('click', openCreatePayrollBatchConfirm);

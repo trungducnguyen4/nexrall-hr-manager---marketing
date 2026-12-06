@@ -6894,9 +6894,10 @@ html.native-private body::after { content: 'NetViet HR'; position: fixed; inset:
    SETTINGS VIEW MODERN REDESIGN
    ════════════════════════════════════════════════ */
 .settings-container {
-  max-width: 980px;
+  max-width: 1280px;
+  width: 100%;
   margin: 0 auto;
-  padding: 0 4px 32px;
+  padding: 0 8px 32px;
 }
 
 .settings-header {
@@ -6906,15 +6907,21 @@ html.native-private body::after { content: 'NetViet HR'; position: fixed; inset:
 .settings-nav-tabs {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 6px;
+  padding-bottom: 10px;
   margin-bottom: 20px;
   border-bottom: 1px solid var(--border);
-  scrollbar-width: none;
 }
-.settings-nav-tabs::-webkit-scrollbar {
-  display: none;
+@media (max-width: 767px) {
+  .settings-nav-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .settings-nav-tabs::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 .settings-tab-btn {
