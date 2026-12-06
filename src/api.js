@@ -617,6 +617,20 @@ export const api = {
   createBackup: () => req('POST', '/api/admin/backups/create'),
   getBackupDownloadUrl: (key) => `/api/admin/backups/download?key=${encodeURIComponent(key)}&token=${encodeURIComponent(getToken() || '')}`,
 
+  // Enterprise Audit Logs (Admin, Ban Giám Đốc, Phòng HCNS)
+  getAuditLogs: (params = {}) => {
+    const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v != null && v !== '' && v !== 'all'));
+    const q = new URLSearchParams(clean).toString();
+    return req('GET', '/api/audit-logs' + (q ? '?' + q : ''));
+  },
+  getAuditLogDetail: (id) => req('GET', `/api/audit-logs/${id}`),
+  getAuditLogsExportUrl: (params = {}) => {
+    const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v != null && v !== '' && v !== 'all'));
+    clean.token = getToken() || '';
+    const q = new URLSearchParams(clean).toString();
+    return apiUrl('/api/audit-logs/export.csv?' + q);
+  },
+
   // AI Copilot & Deep RAG Platform
   aiChat: (message, history = [], conversationId = 'default') => req('POST', '/api/ai/chat', { message, history, conversationId }),
   aiChatStream: async (message, history = [], conversationId = 'default', onEvent = () => {}, signal = null) => {

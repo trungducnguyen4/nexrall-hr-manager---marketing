@@ -1,5 +1,6 @@
 import { json, err } from '../lib/response.js';
 import { UsersService } from '../services/users.service.js';
+import { recordAuditEvent } from '../services/audit-log.service.js';
 
 export const UsersController = {
   async directory(ctx, { sortVietnameseNames, ensureWorkLocationStandardization, isManager, isHcns }) {
@@ -56,6 +57,9 @@ export const UsersController = {
   async updateProfile(ctx, userId, { isManager, isHcns, broadcastAppEvent, normalizeDeptName, employeeTypeCode, normalizeWorkLocation }) {
     const hasHrScope = ctx.isAdmin || (typeof isHcns === 'function' && isHcns(ctx.me));
     const input = await ctx.request.json().catch(() => ({}));
+    const beforeUser = await ctx.env.DB.prepare(
+      'SELECT id, full_name, employee_code, email, role, department, position, salary, allowance, lifecycle_status, is_active FROM users WHERE id = ?'
+    ).bind(userId).first().catch(() => null);
     const res = await UsersService.updateProfile(ctx.env, userId, input, ctx.me, hasHrScope, isManager, broadcastAppEvent, {
       normalizeDeptNameFn: normalizeDeptName,
       employeeTypeCodeFn: employeeTypeCode,
@@ -63,6 +67,24 @@ export const UsersController = {
       isAdmin: ctx.isAdmin || (ctx.me && (ctx.me.role === 'admin' || ctx.me.is_admin === true)),
     });
     if (res.error) return err(res.status || 400, res.error);
+    const afterUser = await ctx.env.DB.prepare(
+      'SELECT id, full_name, employee_code, email, role, department, position, salary, allowance, lifecycle_status, is_active FROM users WHERE id = ?'
+    ).bind(userId).first().catch(() => null);
+    const salaryChanged = beforeUser && afterUser && Number(beforeUser.salary || 0) !== Number(afterUser.salary || 0);
+    await recordAuditEvent(ctx.env, {
+      category: 'users',
+      action: salaryChanged ? 'users.compensation_updated' : 'users.profile_updated',
+      severity: salaryChanged ? 'warning' : 'info',
+      status: 'success',
+      actor: ctx.me,
+      target_type: 'user',
+      target_id: userId,
+      target_label: `${afterUser?.full_name || beforeUser?.full_name || ''} (${afterUser?.employee_code || beforeUser?.employee_code || userId})`.trim(),
+      summary: `${ctx.me?.full_name} cập nhật hồ sơ nhân sự ${afterUser?.full_name || userId}${salaryChanged ? ' (có thay đổi mức lương)' : ''}`,
+      before: beforeUser,
+      after: afterUser,
+      request: ctx.request,
+    });
     return json(res);
   },
 
@@ -77,8 +99,24 @@ export const UsersController = {
     const hasHrScope = ctx.isAdmin || (typeof isHcns === 'function' && isHcns(ctx.me));
     if (!hasHrScope) return err(403, 'Chỉ HCNS hoặc Admin mới có quyền xóa tài khoản nhân viên');
     if (Number(ctx.me.id) === userId) return err(400, 'Không thể tự xóa tài khoản của chính mình');
+    const beforeUser = await ctx.env.DB.prepare(
+      'SELECT id, full_name, employee_code, email, role, department, position, lifecycle_status FROM users WHERE id = ?'
+    ).bind(userId).first().catch(() => null);
     const res = await UsersService.deleteUser(ctx.env, userId, ctx.me, broadcastAppEvent);
     if (res.error) return json(res, res.status || 400);
+    await recordAuditEvent(ctx.env, {
+      category: 'users',
+      action: 'users.deleted',
+      severity: 'critical',
+      status: 'success',
+      actor: ctx.me,
+      target_type: 'user',
+      target_id: userId,
+      target_label: `${beforeUser?.full_name || ''} (${beforeUser?.employee_code || userId})`.trim(),
+      summary: `${ctx.me?.full_name} đã xóa vĩnh viễn tài khoản nhân sự ${beforeUser?.full_name || userId} (${beforeUser?.employee_code || ''})`,
+      before: beforeUser,
+      request: ctx.request,
+    });
     return json(res);
   },
 
@@ -192,6 +230,19 @@ export const UsersController = {
       broadcastAppEventFn: broadcastAppEvent,
     });
     if (res.error) return err(res.status || 400, res.error);
+    await recordAuditEvent(ctx.env, {
+      category: 'users',
+      action: 'users.created',
+      severity: b.role === 'admin' || b.role === 'manager' ? 'warning' : 'info',
+      status: 'success',
+      actor: ctx.me,
+      target_type: 'user',
+      target_id: res.id || res.user?.id,
+      target_label: `${b.full_name || ''} (${res.employee_code || b.employee_code || ''})`.trim(),
+      summary: `${ctx.me?.full_name} tạo mới tài khoản nhân sự ${b.full_name || ''} — Vai trò: ${b.role || 'employee'}, Phòng: ${b.department || 'Chưa phân'}`,
+      after: { id: res.id || res.user?.id, full_name: b.full_name, email: b.email, role: b.role || 'employee', department: b.department, employee_code: res.employee_code || b.employee_code },
+      request: ctx.request,
+    });
     return json(res);
   },
 
@@ -203,6 +254,9 @@ export const UsersController = {
 
   async updateUser(ctx, uid, { isManager, isHcns, normalizeDeptName, hashPassword, nameInitials, broadcastAppEvent }) {
     const input = await ctx.request.json().catch(() => ({}));
+    const beforeUser = await ctx.env.DB.prepare(
+      'SELECT id, full_name, employee_code, email, role, department, position, salary, is_active FROM users WHERE id = ?'
+    ).bind(uid).first().catch(() => null);
     const res = await UsersService.updateUser(ctx.env, uid, input, ctx.me, isManager, ctx.isAdmin, isHcns, {
       normalizeDeptNameFn: normalizeDeptName,
       hashPasswordFn: hashPassword,
@@ -210,12 +264,64 @@ export const UsersController = {
       broadcastAppEventFn: broadcastAppEvent,
     });
     if (res.error) return err(res.status || 400, res.error);
+    const afterUser = await ctx.env.DB.prepare(
+      'SELECT id, full_name, employee_code, email, role, department, position, salary, is_active FROM users WHERE id = ?'
+    ).bind(uid).first().catch(() => null);
+    const roleChanged = beforeUser && afterUser && beforeUser.role !== afterUser.role;
+    const activeChanged = beforeUser && afterUser && Number(beforeUser.is_active) !== Number(afterUser.is_active);
+    const pwReset = Boolean(input.password);
+    let action = 'users.updated';
+    let severity = 'info';
+    let desc = `cập nhật thông tin tài khoản ${afterUser?.full_name || uid}`;
+    if (roleChanged) {
+      action = 'users.role_changed';
+      severity = 'critical';
+      desc = `thay đổi vai trò của ${afterUser?.full_name || uid} từ "${beforeUser.role}" sang "${afterUser.role}"`;
+    } else if (activeChanged) {
+      action = afterUser.is_active ? 'users.activated' : 'users.deactivated';
+      severity = 'warning';
+      desc = `${afterUser.is_active ? 'kích hoạt lại' : 'vô hiệu hóa'} tài khoản ${afterUser?.full_name || uid}`;
+    } else if (pwReset) {
+      action = 'users.password_reset';
+      severity = 'warning';
+      desc = `đặt lại mật khẩu cho nhân sự ${afterUser?.full_name || uid}`;
+    }
+    await recordAuditEvent(ctx.env, {
+      category: 'users',
+      action,
+      severity,
+      status: 'success',
+      actor: ctx.me,
+      target_type: 'user',
+      target_id: uid,
+      target_label: `${afterUser?.full_name || beforeUser?.full_name || ''} (${afterUser?.employee_code || uid})`.trim(),
+      summary: `${ctx.me?.full_name} đã ${desc}`,
+      before: beforeUser,
+      after: afterUser,
+      request: ctx.request,
+    });
     return json(res);
   },
 
   async deleteUserAccount(ctx, uid) {
+    const beforeUser = await ctx.env.DB.prepare(
+      'SELECT id, full_name, employee_code, email, role, department FROM users WHERE id = ?'
+    ).bind(uid).first().catch(() => null);
     const res = await UsersService.deleteUserAccount(ctx.env, uid, ctx.me, ctx.isAdmin);
     if (res.error) return json(res, res.status || 400);
+    await recordAuditEvent(ctx.env, {
+      category: 'users',
+      action: 'users.deleted',
+      severity: 'critical',
+      status: 'success',
+      actor: ctx.me,
+      target_type: 'user',
+      target_id: uid,
+      target_label: `${beforeUser?.full_name || ''} (${beforeUser?.employee_code || uid})`.trim(),
+      summary: `${ctx.me?.full_name} đã xóa tài khoản nhân sự ${beforeUser?.full_name || uid}`,
+      before: beforeUser,
+      request: ctx.request,
+    });
     return json(res);
   },
 
@@ -226,8 +332,25 @@ export const UsersController = {
 
   async updateLifecycle(ctx, luid, { isHrOrBod, broadcastAppEvent }) {
     const input = await ctx.request.json().catch(() => ({}));
+    const beforeUser = await ctx.env.DB.prepare(
+      'SELECT id, full_name, employee_code, lifecycle_status, is_active FROM users WHERE id = ?'
+    ).bind(luid).first().catch(() => null);
     const res = await UsersService.updateLifecycle(ctx.env, luid, input, ctx.me, isHrOrBod, broadcastAppEvent);
     if (res.error) return err(res.status || 400, res.error);
+    await recordAuditEvent(ctx.env, {
+      category: 'users',
+      action: 'users.lifecycle_changed',
+      severity: input.lifecycle_status === 'Đã nghỉ' ? 'warning' : 'info',
+      status: 'success',
+      actor: ctx.me,
+      target_type: 'user',
+      target_id: luid,
+      target_label: `${beforeUser?.full_name || ''} (${beforeUser?.employee_code || luid})`.trim(),
+      summary: `${ctx.me?.full_name} chuyển trạng thái nhân sự ${beforeUser?.full_name || luid}: "${beforeUser?.lifecycle_status || '—'}" → "${input.lifecycle_status || ''}"`,
+      before: beforeUser,
+      after: { lifecycle_status: input.lifecycle_status, reason: input.reason || '' },
+      request: ctx.request,
+    });
     return json(res);
   }
 };

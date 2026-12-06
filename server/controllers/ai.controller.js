@@ -5,6 +5,7 @@ import { json, err } from '../lib/response.js';
 import { runCopilotTurn, runCopilotTurnStream, safeBroadcast, checkRolePermissions, resolveUserPersona } from '../services/agent.service.js';
 import { ingestDocument, seedInitialKnowledge } from '../services/rag.service.js';
 import { ensureAiSchema } from '../services/ai-gateway.service.js';
+import { recordAuditEvent } from '../services/audit-log.service.js';
 
 // Rate Limiting Buckets for AI Copilot (P0.1)
 const userAiBuckets = new Map();
@@ -402,6 +403,20 @@ export async function handleAiRoutes(request, env, me, path, url) {
         }
       }
 
+      await recordAuditEvent(env, {
+        category: 'ai',
+        action: `ai.action_${actionType || 'unknown'}`,
+        severity: String(actionType || '').startsWith('approve_') || String(actionType || '').startsWith('delete_') ? 'warning' : 'info',
+        status: 'success',
+        actor: me,
+        target_type: 'ai_action',
+        target_id: actionId || actionType,
+        target_label: `AI Copilot: ${actionType}`,
+        summary: `${me?.full_name} xác nhận thực thi hành động AI Copilot: ${actionType}`,
+        after: payload,
+        request,
+      });
+
       if (actionType === 'create_leave_request') {
         const { leaveType, startDate, endDate, reason } = payload || {};
         if (!startDate || !endDate) return err(400, 'Thiếu ngày nghỉ phép');
@@ -703,6 +718,19 @@ export async function handleAiRoutes(request, env, me, path, url) {
     try {
       const body = await request.json();
       const { actionType, payload } = body;
+      await recordAuditEvent(env, {
+        category: 'ai',
+        action: `ai.undo_${actionType || 'unknown'}`,
+        severity: 'warning',
+        status: 'success',
+        actor: me,
+        target_type: 'ai_action',
+        target_id: actionType,
+        target_label: `Hoàn tác AI: ${actionType}`,
+        summary: `${me?.full_name} hoàn tác hành động AI Copilot: ${actionType}`,
+        after: payload,
+        request,
+      });
       const { isAdmin, isManager } = checkRolePermissions(me);
       if (actionType === 'update_task_status') {
         const { taskId, status } = payload || {};

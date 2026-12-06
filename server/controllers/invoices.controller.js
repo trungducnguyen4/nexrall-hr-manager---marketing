@@ -4,6 +4,7 @@
 import { json, err } from '../lib/response.js';
 import { nowStr } from '../lib/time.js';
 import { buildMonthlyOvertimeSummary } from '../services/attendance.service.js';
+import { recordAuditEvent } from '../services/audit-log.service.js';
 
 export async function handleInvoiceRoutes(request, env, me, path, url, options = {}) {
   const {
@@ -92,6 +93,18 @@ export async function handleInvoiceRoutes(request, env, me, path, url, options =
       user_id: inv.user_id,
       status: 'employee_confirmed',
     }, { actorId: me.id });
+    await recordAuditEvent(env, {
+      category: 'payroll',
+      action: 'invoice.confirmed',
+      severity: 'info',
+      status: 'success',
+      actor: me,
+      target_type: 'invoice',
+      target_id: iid,
+      target_label: inv.invoice_number || `Phiếu lương #${iid}`,
+      summary: `${me?.full_name} xác nhận đồng ý phiếu lương ${inv.invoice_number || `#${iid}`}`,
+      request,
+    });
     return json({ ok: true });
   }
 
@@ -129,6 +142,19 @@ export async function handleInvoiceRoutes(request, env, me, path, url, options =
       category,
       message,
     }, { actorId: me.id });
+    await recordAuditEvent(env, {
+      category: 'payroll',
+      action: 'invoice.review_requested',
+      severity: 'warning',
+      status: 'success',
+      actor: me,
+      target_type: 'invoice',
+      target_id: iid,
+      target_label: inv.invoice_number || `Phiếu lương #${iid}`,
+      summary: `${me?.full_name} gửi yêu cầu rà soát phiếu lương ${inv.invoice_number || `#${iid}`} (${category})`,
+      after: { category, message },
+      request,
+    });
     return json({ ok: true });
   }
 
@@ -163,6 +189,19 @@ export async function handleInvoiceRoutes(request, env, me, path, url, options =
       status: nextStatus,
       note,
     }, { actorId: me.id });
+    await recordAuditEvent(env, {
+      category: 'payroll',
+      action: 'invoice.review_resolved',
+      severity: 'info',
+      status: 'success',
+      actor: me,
+      target_type: 'invoice',
+      target_id: iid,
+      target_label: inv.invoice_number || `Phiếu lương #${iid}`,
+      summary: `${me?.full_name} hoàn tất giải quyết khiếu nại phiếu lương ${inv.invoice_number || `#${iid}`}`,
+      after: { nextStatus, note },
+      request,
+    });
     return json({ ok: true });
   }
 
