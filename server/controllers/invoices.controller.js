@@ -4,6 +4,7 @@
 import { json, err } from '../lib/response.js';
 import { nowStr } from '../lib/time.js';
 import { buildMonthlyOvertimeSummary } from '../services/attendance.service.js';
+import { computePayrollFinancials, isInvoiceLockedOrConfirmed } from '../services/payroll.service.js';
 import { recordAuditEvent } from '../services/audit-log.service.js';
 
 export async function handleInvoiceRoutes(request, env, me, path, url, options = {}) {
@@ -21,7 +22,7 @@ export async function handleInvoiceRoutes(request, env, me, path, url, options =
     const status2 = url.searchParams.get('status');
     let q = 'SELECT i.*, u.full_name, u.employee_code, u.department, u.position FROM invoices i JOIN users u ON i.user_id=u.id WHERE 1=1';
     const binds = [];
-    if (!isManager) { q += ' AND i.user_id=?'; binds.push(me.id); }
+    if (!isManager) { q += " AND i.user_id=? AND COALESCE(i.status,'draft') != 'draft'"; binds.push(me.id); }
     else {
       if (!isAdmin && !isHcns(me)) { q += ' AND u.department=?'; binds.push(me.department); }
       if (userId2) { q += ' AND i.user_id=?'; binds.push(parseInt(userId2)); }
@@ -46,14 +47,25 @@ export async function handleInvoiceRoutes(request, env, me, path, url, options =
       .bind(b.year, b.month).first();
     const seq = String((count?.cnt || 0) + 1).padStart(3, '0');
     const invNum = 'HD-' + b.year + String(b.month).padStart(2,'0') + '-' + seq;
-    const base = b.base_salary || 0;
-    const bonus = b.bonus || 0;
-    const allowance = b.allowance || 0;
-    const deduction = b.deduction || 0;
-    const tax = b.tax ?? Math.round((base + bonus) * 0.1);
-    const insurance = b.insurance ?? Math.round(base * 0.08);
+    const base = Number(b.base_salary || 0);
+    const bonus = Number(b.bonus || 0);
+    const allowance = Number(b.allowance || 0);
+    const deduction = Number(b.deduction || 0);
+    const tax = Number(b.tax ?? 0);
+    const insurance = Number(b.insurance ?? 0);
     const overtime = await buildMonthlyOvertimeSummary(env, b.user_id, b.month, b.year, base);
-    const net = base + bonus + allowance + overtime.overtimePay - deduction - tax - insurance;
+    const calc = computePayrollFinancials({
+      base_salary: base,
+      bonus,
+      allowance,
+      deduction,
+      tax,
+      insurance,
+      overtime_pay: overtime.overtimePay,
+      meal_allowance: b.meal_allowance || 0,
+      arrears_addition: b.arrears_addition || 0,
+    });
+    const net = calc.netSalary;
     const r = await env.DB.prepare(
       'INSERT INTO invoices (invoice_number,user_id,month,year,base_salary,bonus,allowance,deduction,tax,insurance,net_salary,work_days,absent_days,late_days,standard_days,paid_leave_days,late_minutes,early_leave_minutes,missing_checkinout_days,approved_overtime_minutes,overtime_pay,status,note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
     ).bind(invNum,b.user_id,b.month,b.year,base,bonus,allowance,deduction,tax,insurance,net,b.work_days||0,b.absent_days||0,b.late_days||0,b.standard_days||0,b.paid_leave_days||0,b.late_minutes||0,b.early_leave_minutes||0,b.missing_checkinout_days||0,overtime.approvedOvertimeMinutes,overtime.overtimePay,b.status||'draft',b.note||'').run();
@@ -213,7 +225,7 @@ export async function handleInvoiceRoutes(request, env, me, path, url, options =
         'SELECT i.*, u.full_name, u.employee_code, u.department, u.position, u.contract_type, u.bank_account, u.bank_name FROM invoices i JOIN users u ON i.user_id=u.id WHERE i.id=?'
       ).bind(iid).first();
       if (!row) return json({ error: 'Không tìm thấy' }, 404);
-      if (!isManager && row.user_id !== me.id) return json({ error: 'Không có quyền' }, 403);
+      if (!isManager && (row.user_id !== me.id || row.status === 'draft')) return json({ error: 'Không có quyền' }, 403);
       if (isManager && !isAdmin && !isHcns(me) && row.user_id !== me.id && row.department !== me.department) return json({ error: 'Không có quyền' }, 403);
       const review = await env.DB.prepare(
         'SELECT * FROM invoice_review_requests WHERE invoice_id=? ORDER BY id DESC LIMIT 1'
@@ -234,19 +246,31 @@ export async function handleInvoiceRoutes(request, env, me, path, url, options =
         const invoiceUser = await env.DB.prepare('SELECT department FROM users WHERE id=?').bind(existingInv.user_id).first();
         if (!invoiceUser || invoiceUser.department !== me.department) return json({ error: 'Không có quyền sửa phiếu ngoài phòng ban' }, 403);
       }
-      if (existingInv.locked_at || existingInv.status === 'paid') return json({ error: 'Phieu luong da khoa, khong the chinh sua' }, 400);
-      const base = b.base_salary || 0, bonus = b.bonus || 0;
-      const allowance = b.allowance || 0, deduction = b.deduction || 0;
-      const tax = b.tax ?? Math.round((base + bonus) * 0.1);
-      const insurance = b.insurance ?? Math.round(base * 0.08);
+      if (isInvoiceLockedOrConfirmed(existingInv)) return json({ error: 'Phiếu lương đã khóa hoặc nhân viên đã xác nhận, không thể chỉnh sửa' }, 400);
+      const base = Number(b.base_salary ?? existingInv.base_salary ?? 0);
+      const bonus = Number(b.bonus ?? existingInv.bonus ?? 0);
+      const allowance = Number(b.allowance ?? existingInv.allowance ?? 0);
+      const deduction = Number(b.deduction ?? existingInv.deduction ?? 0);
+      const tax = Number(b.tax ?? existingInv.tax ?? 0);
+      const insurance = Number(b.insurance ?? existingInv.insurance ?? 0);
       const overtime = await buildMonthlyOvertimeSummary(env, existingInv.user_id, existingInv.month, existingInv.year, base);
-      const net = base + bonus + allowance + overtime.overtimePay - deduction - tax - insurance;
+      const calc = computePayrollFinancials({
+        ...existingInv,
+        base_salary: base,
+        bonus,
+        allowance,
+        deduction,
+        tax,
+        insurance,
+        overtime_pay: overtime.overtimePay,
+      });
+      const net = calc.netSalary;
       const nextStatus = b.status || existingInv.status || 'draft';
       const lockAt = nextStatus === 'paid' ? nowStr() : null;
       const confirmedAt = nextStatus === 'employee_confirmed' ? (existingInv.employee_confirmed_at || nowStr()) : existingInv.employee_confirmed_at;
       await env.DB.prepare(
-        'UPDATE invoices SET base_salary=?,bonus=?,allowance=?,deduction=?,tax=?,insurance=?,net_salary=?,work_days=?,absent_days=?,late_days=?,standard_days=?,paid_leave_days=?,late_minutes=?,early_leave_minutes=?,missing_checkinout_days=?,approved_overtime_minutes=?,overtime_pay=?,status=?,note=?,locked_at=?,locked_by=?,locked_by_name=?,employee_confirmed_at=? WHERE id=?'
-      ).bind(base,bonus,allowance,deduction,tax,insurance,net,b.work_days||0,b.absent_days||0,b.late_days||0,b.standard_days??0,b.paid_leave_days??0,b.late_minutes??0,b.early_leave_minutes??0,b.missing_checkinout_days??0,overtime.approvedOvertimeMinutes,overtime.overtimePay,nextStatus,b.note||'',lockAt,lockAt ? me.id : null,lockAt ? me.full_name : null,confirmedAt,iid).run();
+        'UPDATE invoices SET base_salary=?,bonus=?,allowance=?,total_allowance=?,deduction=?,tax=?,insurance=?,total_pretax_income=?,net_income_after_tax=?,net_salary=?,transfer_amount=?,work_days=?,absent_days=?,late_days=?,standard_days=?,paid_leave_days=?,late_minutes=?,early_leave_minutes=?,missing_checkinout_days=?,approved_overtime_minutes=?,overtime_pay=?,status=?,note=?,locked_at=?,locked_by=?,locked_by_name=?,employee_confirmed_at=? WHERE id=?'
+      ).bind(base,bonus,allowance,allowance,deduction,tax,insurance,calc.totalPretaxIncome,calc.netIncomeAfterTax,net,calc.transferAmount,b.work_days||0,b.absent_days||0,b.late_days||0,b.standard_days??0,b.paid_leave_days??0,b.late_minutes??0,b.early_leave_minutes??0,b.missing_checkinout_days??0,overtime.approvedOvertimeMinutes,overtime.overtimePay,nextStatus,b.note||'',lockAt,lockAt ? me.id : null,lockAt ? me.full_name : null,confirmedAt,iid).run();
       if (nextStatus !== existingInv.status) {
         await env.DB.prepare('INSERT INTO invoice_history (invoice_id,from_status,to_status,changed_by,changed_by_name,note) VALUES (?,?,?,?,?,?)')
           .bind(iid, existingInv.status || null, nextStatus, me.id, me.full_name, b.status_note || b.note || null).run();
@@ -266,7 +290,7 @@ export async function handleInvoiceRoutes(request, env, me, path, url, options =
         const invoiceUser = await env.DB.prepare('SELECT department FROM users WHERE id=?').bind(existingInv.user_id).first();
         if (!invoiceUser || invoiceUser.department !== me.department) return json({ error: 'Không có quyền xóa phiếu ngoài phòng ban' }, 403);
       }
-      if (existingInv && (existingInv.locked_at || existingInv.status === 'paid')) return json({ error: 'Phieu luong da khoa, khong the xoa' }, 400);
+      if (isInvoiceLockedOrConfirmed(existingInv)) return json({ error: 'Phiếu lương đã khóa hoặc nhân viên đã xác nhận, không thể xóa' }, 400);
       await env.DB.prepare('DELETE FROM invoices WHERE id=?').bind(iid).run();
       await broadcastAppEvent(env, 'invoices', 'invoice:deleted', {
         id: iid,
