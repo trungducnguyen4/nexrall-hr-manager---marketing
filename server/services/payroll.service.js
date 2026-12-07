@@ -10,6 +10,84 @@ import { buildMonthlyOvertimeSummary } from './attendance.service.js';
 export const PENALTY_POLICY_EFFECTIVE_MONTH = '2026-08';
 export const PENALTY_POLICY_RESET_CONFIRMATION = 'RESET_PENALTY_POLICY_2026_08';
 
+/**
+ * Single Source of Truth — Công thức tính lương & thực nhận thống nhất toàn hệ thống
+ * (dùng chung cho payroll-adjustments, PUT /api/payroll/:id, export-payslips, refreshInvoiceOvertime và invoices).
+ */
+export function computePayrollFinancials(row = {}) {
+  const num = (v) => {
+    const n = Number(v || 0);
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  const baseSalary = num(row.base_salary ?? row.total_income_agreed ?? row.position_salary);
+  const workIncomeRaw = num(row.work_income);
+  const effectiveWorkIncome = workIncomeRaw > 0 ? workIncomeRaw : baseSalary;
+
+  const kpiBonus = num(row.kpi_bonus ?? row.bonus);
+  const allowance = num(row.allowance ?? row.total_allowance);
+  const overtimePay = num(row.overtime_pay ?? row.ot_total_income);
+
+  const insuranceBreakdown = num(row.insurance_social) + num(row.insurance_health) + num(row.insurance_unemployment);
+  const insurance = num(row.insurance) > 0 ? num(row.insurance) : insuranceBreakdown;
+  const tax = num(row.tax ?? row.tax_withheld);
+
+  const mealAllowance = num(row.meal_allowance);
+  const arrearsAddition = num(row.arrears_addition);
+
+  // Tách bạch & cộng gộp an toàn giữa khấu trừ/phạt hệ thống (deduction) và truy thu (arrears_deduction).
+  // Lưu ý: khi import Excel, trường `deduction` từng được gán bằng `arrears_deduction`.
+  // Nếu `import_source === 'excel'` và `deduction === arrears_deduction`, chỉ trừ 1 lần để tránh trừ kép.
+  const rawDeduction = num(row.deduction);
+  const rawArrearsDeduction = num(row.arrears_deduction);
+  let totalDeduction = rawDeduction;
+  if (rawArrearsDeduction > 0) {
+    if (rawDeduction === 0) {
+      totalDeduction = rawArrearsDeduction;
+    } else if (rawDeduction === rawArrearsDeduction) {
+      totalDeduction = rawArrearsDeduction;
+    } else {
+      // Đã có thêm khoản phạt kỷ luật/điều chỉnh cộng thêm ngoài truy thu Excel
+      totalDeduction = rawDeduction;
+    }
+  }
+
+  const totalPretaxIncome = Math.round(effectiveWorkIncome + kpiBonus + allowance + overtimePay);
+  const netIncomeAfterTax = Math.round(totalPretaxIncome - insurance - tax);
+  const netSalary = Math.round(netIncomeAfterTax + mealAllowance + arrearsAddition - totalDeduction);
+
+  return {
+    baseSalary,
+    effectiveWorkIncome,
+    kpiBonus,
+    allowance,
+    overtimePay,
+    insurance,
+    tax,
+    mealAllowance,
+    arrearsAddition,
+    totalDeduction,
+    totalPretaxIncome,
+    netIncomeAfterTax,
+    netSalary,
+    transferAmount: netSalary,
+  };
+}
+
+/**
+ * Kiểm tra phiếu lương đã bị khóa hoặc nhân viên đã xác nhận hay chưa.
+ * Một khi đã `paid`, `employee_confirmed`, có `locked_at` hoặc `employee_confirmed_at` -> Bất biến.
+ */
+export function isInvoiceLockedOrConfirmed(invoice) {
+  if (!invoice) return false;
+  return Boolean(
+    invoice.locked_at ||
+    invoice.employee_confirmed_at ||
+    invoice.status === 'paid' ||
+    invoice.status === 'employee_confirmed'
+  );
+}
+
 export async function ensurePayrollLineChangeLog(env) {
   await env.DB.exec(`CREATE TABLE IF NOT EXISTS payroll_line_change_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -404,16 +482,18 @@ export async function refreshInvoiceOvertime(env, userId, month, year, actor = n
   const ot = await buildMonthlyOvertimeSummary(env, userId, month, year, baseSalary);
 
   const invoice = await env.DB.prepare('SELECT * FROM invoices WHERE user_id=? AND month=? AND year=? ORDER BY id DESC LIMIT 1').bind(userId, month, year).first();
-  if (invoice) {
-    const net = Number(invoice.base_salary || baseSalary) + Number(invoice.bonus || 0) + Number(invoice.allowance || 0) + ot.overtimePay - Number(invoice.deduction || 0) - Number(invoice.tax || 0) - Number(invoice.insurance || 0);
-    await env.DB.prepare('UPDATE invoices SET approved_overtime_minutes=?,overtime_pay=?,net_salary=? WHERE id=?').bind(ot.approvedOvertimeMinutes, ot.overtimePay, net, invoice.id).run();
+  if (invoice && !isInvoiceLockedOrConfirmed(invoice)) {
+    const calc = computePayrollFinancials({ ...invoice, base_salary: invoice.base_salary || baseSalary, overtime_pay: ot.overtimePay, ot_total_income: ot.overtimePay });
+    await env.DB.prepare('UPDATE invoices SET approved_overtime_minutes=?,overtime_pay=?,ot_total_income=?,total_pretax_income=?,net_income_after_tax=?,net_salary=?,transfer_amount=? WHERE id=?')
+      .bind(ot.approvedOvertimeMinutes, ot.overtimePay, ot.overtimePay, calc.totalPretaxIncome, calc.netIncomeAfterTax, calc.netSalary, calc.transferAmount, invoice.id).run();
     if (actor) await env.DB.prepare('INSERT INTO invoice_history (invoice_id,from_status,to_status,changed_by,changed_by_name,note) VALUES (?,?,?,?,?,?)').bind(invoice.id, invoice.status, invoice.status, actor.id, actor.full_name || '', `Overtime approval recalculated: ${ot.approvedOvertimeHours.toFixed(2)}h`).run();
   }
 
   const payroll = await env.DB.prepare('SELECT * FROM payroll WHERE employee_id=? AND month=? LIMIT 1').bind(userId, monthKey).first();
   if (payroll) {
-    const pNet = Number(payroll.base_salary || baseSalary) + Number(payroll.kpi_bonus || 0) + Number(payroll.allowance || 0) + ot.overtimePay - Number(payroll.deduction || 0) - Number(payroll.tax || 0) - Number(payroll.insurance || 0);
-    await env.DB.prepare('UPDATE payroll SET approved_overtime_minutes=?,overtime_pay=?,net_salary=? WHERE id=?').bind(ot.approvedOvertimeMinutes, ot.overtimePay, pNet, payroll.id).run();
+    const pCalc = computePayrollFinancials({ ...payroll, base_salary: payroll.base_salary || baseSalary, overtime_pay: ot.overtimePay, ot_total_income: ot.overtimePay });
+    await env.DB.prepare('UPDATE payroll SET approved_overtime_minutes=?,overtime_pay=?,ot_total_income=?,total_pretax_income=?,net_income_after_tax=?,net_salary=?,transfer_amount=? WHERE id=?')
+      .bind(ot.approvedOvertimeMinutes, ot.overtimePay, ot.overtimePay, pCalc.totalPretaxIncome, pCalc.netIncomeAfterTax, pCalc.netSalary, pCalc.transferAmount, payroll.id).run();
   }
   return ot;
 }

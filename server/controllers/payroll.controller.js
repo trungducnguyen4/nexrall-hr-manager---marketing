@@ -12,6 +12,8 @@ import {
   buildPayrollAdjustmentSuggestions,
   nextInvoiceNumber,
   payrollAdjustmentType,
+  computePayrollFinancials,
+  isInvoiceLockedOrConfirmed,
   PENALTY_POLICY_EFFECTIVE_MONTH,
   PENALTY_POLICY_RESET_CONFIRMATION,
   getVietqrBanks,
@@ -152,9 +154,14 @@ export async function handlePayrollRoutes(request, env, me, path, url, options =
       if (amount > 0 && payroll) {
         const nextKpi = Number(payroll.kpi_bonus || 0) + (type === 'bonus' ? amount : 0);
         const nextDeduction = Number(payroll.deduction || 0) + (type === 'penalty' ? amount : 0);
-        const nextNet = Number(payroll.base_salary || 0) + nextKpi + Number(payroll.allowance || 0) - nextDeduction;
-        await env.DB.prepare("UPDATE payroll SET kpi_bonus=?,deduction=?,net_salary=? WHERE id=?")
-          .bind(nextKpi, nextDeduction, nextNet, payroll.id).run();
+        const calc = computePayrollFinancials({
+          ...payroll,
+          kpi_bonus: nextKpi,
+          deduction: nextDeduction,
+        });
+        await env.DB.prepare(
+          "UPDATE payroll SET kpi_bonus=?,deduction=?,total_pretax_income=?,net_income_after_tax=?,net_salary=?,transfer_amount=? WHERE id=?"
+        ).bind(nextKpi, nextDeduction, calc.totalPretaxIncome, calc.netIncomeAfterTax, calc.netSalary, calc.transferAmount, payroll.id).run();
       }
       applied++;
     }
@@ -354,13 +361,13 @@ export async function handlePayrollRoutes(request, env, me, path, url, options =
           created++;
         }
 
-        // Automatically sync invoice (payslip) for employee so they immediately see the clean payslip
+        // Automatically sync DRAFT invoice (payslip) on Excel import; never expose to employee or overwrite confirmed/paid payslips until explicitly published
         if (employeeId) {
           const existingInv = await env.DB.prepare(
-            'SELECT id, status, locked_at FROM invoices WHERE user_id=? AND month=? AND year=? LIMIT 1'
+            'SELECT id, status, locked_at, employee_confirmed_at FROM invoices WHERE user_id=? AND month=? AND year=? LIMIT 1'
           ).bind(employeeId, invMonth, invYear).first();
 
-          if (existingInv && !existingInv.locked_at && existingInv.status !== 'paid') {
+          if (existingInv && !isInvoiceLockedOrConfirmed(existingInv)) {
             await env.DB.prepare(`
               UPDATE invoices SET
                 payroll_id=?, base_salary=?, bonus=?, allowance=?, deduction=?, tax=?, insurance=?, net_salary=?,
@@ -424,7 +431,7 @@ export async function handlePayrollRoutes(request, env, me, path, url, options =
               invNum, employeeId, invMonth, invYear,
               baseSalary, Number(r.kpi_bonus || 0), Number(r.total_allowance || r.allowance || 0),
               Number(r.arrears_deduction || 0), Number(r.tax || 0), Number(r.insurance || 0), netSalary,
-              Number(r.work_days || 0), Number(r.standard_days || 23), 'issued', r.notes || '', payrollId, me.id, me.full_name || '',
+              Number(r.work_days || 0), Number(r.standard_days || 23), 'draft', r.notes || '', payrollId, me.id, me.full_name || '',
               Number(r.position_salary || 0), Number(r.completion_bonus || 0), Number(r.total_income_agreed || 0), Number(r.insurance_base || 0),
               Number(r.probation_days || 0), Number(r.official_days || 0), Number(r.paid_leave_days || 0), Number(r.unpaid_leave_days || 0), Number(r.work_income || 0),
               Number(r.ot_normal_hours || 0), Number(r.ot_weekend_hours || 0), Number(r.ot_holiday_hours || 0), Number(r.base_hourly_rate || 0), Number(r.ot_total_income || 0),
@@ -670,7 +677,6 @@ export async function handlePayrollRoutes(request, env, me, path, url, options =
 
         const bonus = Number(p.kpi_bonus || 0);
         const allowance = Number(p.total_allowance || p.allowance || 0);
-        const deduction = Number(p.arrears_deduction || p.deduction || 0);
         const isFromExcel = p.import_source === 'excel' || Number(p.transfer_amount || 0) > 0 || Number(p.work_days || 0) > 0;
         let workSummary = null;
         let overtime = { approvedOvertimeMinutes: 0, overtimePay: Number(p.ot_total_income || p.overtime_pay || 0) };
@@ -694,15 +700,24 @@ export async function handlePayrollRoutes(request, env, me, path, url, options =
           incompleteDays = workSummary ? (workSummary.incompleteDays || 0) : 0;
         }
 
-        const net = Number(p.transfer_amount || 0) > 0 
-          ? Number(p.transfer_amount) 
-          : (Number(p.net_salary || 0) > 0 ? Number(p.net_salary) : Number(base + bonus + allowance + overtime.overtimePay - deduction));
+        const calc = computePayrollFinancials({
+          ...p,
+          base_salary: base,
+          kpi_bonus: bonus,
+          allowance,
+          overtime_pay: overtime.overtimePay,
+          ot_total_income: overtime.overtimePay,
+        });
+        const deduction = calc.totalDeduction;
+        const net = Number(p.transfer_amount || 0) > 0
+          ? Number(p.transfer_amount)
+          : calc.netSalary;
 
         const existing = await env.DB.prepare(
           'SELECT * FROM invoices WHERE payroll_id=? OR (user_id=? AND month=? AND year=?) ORDER BY id DESC LIMIT 1'
         ).bind(p.id, employeeId, invMonth, year).first();
 
-        if (existing && (existing.locked_at || existing.status === 'paid' || existing.status === 'employee_confirmed' || existing.employee_confirmed_at)) {
+        if (isInvoiceLockedOrConfirmed(existing)) {
           skipped++;
           skippedRows.push({ invoice_id: existing.id, payroll_id: p.id, employee_id: employeeId, employee_name: p.employee_name || '', reason: 'locked_or_confirmed' });
           continue;
@@ -890,6 +905,12 @@ export async function handlePayrollRoutes(request, env, me, path, url, options =
       const b = await request.json();
       const current = await env.DB.prepare('SELECT * FROM payroll WHERE id=?').bind(id).first();
       if (!current) return json({ error: 'Không tìm thấy dòng lương' }, 404);
+      const linkedInvoice = await env.DB.prepare(
+        'SELECT id, status, locked_at, employee_confirmed_at FROM invoices WHERE payroll_id=? ORDER BY id DESC LIMIT 1'
+      ).bind(id).first();
+      if (isInvoiceLockedOrConfirmed(linkedInvoice)) {
+        return json({ error: 'Phiếu lương của nhân viên này đã được xác nhận hoặc đã thanh toán (khóa), không thể sửa dòng lương gốc.' }, 409);
+      }
       const lineChanges = Array.isArray(b.line_changes) ? b.line_changes : [];
       if (lineChanges.length) {
         const allowedLines = new Set(['base_salary', 'allowance', 'kpi_bonus', 'insurance', 'tax', 'deduction']);
@@ -907,22 +928,43 @@ export async function handlePayrollRoutes(request, env, me, path, url, options =
         }
         if (!normalized.length) return json({ error: 'Không có thay đổi dòng lương để lưu' }, 400);
         const next = { ...current };
-        for (const item of normalized) next[item.field] = item.nextValue;
-        const net = Number(next.base_salary || 0) + Number(next.kpi_bonus || 0) + Number(next.allowance || 0) + Number(next.overtime_pay || 0) - Number(next.deduction || 0) - Number(next.tax || 0) - Number(next.insurance || 0);
+        for (const item of normalized) {
+          next[item.field] = item.nextValue;
+          if (item.field === 'allowance') next.total_allowance = item.nextValue;
+          if (item.field === 'deduction') next.arrears_deduction = item.nextValue;
+        }
+        const calc = computePayrollFinancials(next);
+        const net = calc.netSalary;
         const dataStatus = Number(next.base_salary || 0) > 0 ? 'ready' : 'missing_salary_config';
         const dataWarnings = dataStatus === 'ready' ? '' : 'Thiếu cấu hình lương';
         await ensurePayrollLineChangeLog(env);
-        await env.DB.batch([
+        const batchStmts = [
           env.DB.prepare(
-            "UPDATE payroll SET base_salary=?,kpi_bonus=?,allowance=?,deduction=?,overtime_pay=?,tax=?,insurance=?,net_salary=?,data_status=?,data_warnings=?,source_synced_at=datetime('now','localtime') WHERE id=?"
-          ).bind(next.base_salary || 0, next.kpi_bonus || 0, next.allowance || 0, next.deduction || 0, next.overtime_pay || 0, next.tax || 0, next.insurance || 0, net, dataStatus, dataWarnings, id),
+            "UPDATE payroll SET base_salary=?,kpi_bonus=?,allowance=?,total_allowance=?,deduction=?,arrears_deduction=?,overtime_pay=?,tax=?,insurance=?,total_pretax_income=?,net_income_after_tax=?,net_salary=?,transfer_amount=?,data_status=?,data_warnings=?,source_synced_at=datetime('now','localtime') WHERE id=?"
+          ).bind(
+            next.base_salary || 0, next.kpi_bonus || 0, next.allowance || 0, next.total_allowance || next.allowance || 0,
+            next.deduction || 0, next.arrears_deduction || next.deduction || 0, next.overtime_pay || 0, next.tax || 0, next.insurance || 0,
+            calc.totalPretaxIncome, calc.netIncomeAfterTax, net, calc.transferAmount, dataStatus, dataWarnings, id
+          ),
           ...normalized.map(item => env.DB.prepare(
             'INSERT INTO payroll_line_change_log (payroll_id,line_key,line_label,before_value,after_value,change_note,changed_by,changed_by_name) VALUES (?,?,?,?,?,?,?,?)'
           ).bind(id, item.field, item.lineLabel, item.beforeValue, item.nextValue, item.changeNote, me.id, me.full_name || '')),
           env.DB.prepare(
             'INSERT INTO payroll_change_log (payroll_id,changed_by,changed_by_name,change_note,before_data,after_data) VALUES (?,?,?,?,?,?)'
-          ).bind(id, me.id, me.full_name || '', `Điều chỉnh ${normalized.length} dòng lương`, JSON.stringify(current), JSON.stringify({ ...next, net_salary: net })),
-        ]);
+          ).bind(id, me.id, me.full_name || '', `Điều chỉnh ${normalized.length} dòng lương`, JSON.stringify(current), JSON.stringify({ ...next, net_salary: net, transfer_amount: calc.transferAmount })),
+        ];
+        if (linkedInvoice && !isInvoiceLockedOrConfirmed(linkedInvoice)) {
+          batchStmts.push(
+            env.DB.prepare(
+              'UPDATE invoices SET base_salary=?,bonus=?,allowance=?,total_allowance=?,deduction=?,arrears_deduction=?,overtime_pay=?,tax=?,insurance=?,total_pretax_income=?,net_income_after_tax=?,net_salary=?,transfer_amount=? WHERE id=?'
+            ).bind(
+              next.base_salary || 0, next.kpi_bonus || 0, next.allowance || 0, next.total_allowance || next.allowance || 0,
+              next.deduction || 0, next.arrears_deduction || next.deduction || 0, next.overtime_pay || 0, next.tax || 0, next.insurance || 0,
+              calc.totalPretaxIncome, calc.netIncomeAfterTax, net, calc.transferAmount, linkedInvoice.id
+            )
+          );
+        }
+        await env.DB.batch(batchStmts);
         await broadcastAppEvent(env, 'payroll', 'payroll:updated', {
           id,
           net_salary: net,
@@ -942,17 +984,42 @@ export async function handlePayrollRoutes(request, env, me, path, url, options =
           after: { base_salary: next.base_salary, allowance: next.allowance, kpi_bonus: next.kpi_bonus, deduction: next.deduction, net_salary: net, changes: normalized },
           request,
         });
-        return json({ ok: true, net_salary: net, changed_lines: normalized.length });
+        return json({ ok: true, net_salary: net, transfer_amount: calc.transferAmount, changed_lines: normalized.length });
       }
       const changeNote = String(b.change_note || '').trim();
       if (!changeNote) return json({ error: 'Vui lòng nhập ghi chú điều chỉnh' }, 400);
       if (changeNote.length > 1000) return json({ error: 'Ghi chú điều chỉnh không được quá 1000 ký tự' }, 400);
-      const net = (b.base_salary||0) + (b.kpi_bonus||0) + (b.allowance||0) + (b.overtime_pay||0) - (b.deduction||0) - (b.tax||0) - (b.insurance||0);
+      const calc = computePayrollFinancials({
+        ...current,
+        base_salary: b.base_salary ?? current.base_salary ?? 0,
+        kpi_bonus: b.kpi_bonus ?? current.kpi_bonus ?? 0,
+        allowance: b.allowance ?? current.allowance ?? 0,
+        deduction: b.deduction ?? current.deduction ?? 0,
+        overtime_pay: b.overtime_pay ?? current.overtime_pay ?? 0,
+        tax: b.tax ?? current.tax ?? 0,
+        insurance: b.insurance ?? current.insurance ?? 0,
+      });
+      const net = calc.netSalary;
       const dataStatus = Number(b.base_salary || 0) > 0 ? 'ready' : 'missing_salary_config';
       const dataWarnings = dataStatus === 'ready' ? '' : 'Thiếu cấu hình lương';
       await env.DB.prepare(
-        "UPDATE payroll SET employee_name=?,employee_code=?,department=?,month=?,base_salary=?,kpi_bonus=?,allowance=?,deduction=?,overtime_pay=?,tax=?,insurance=?,work_days=?,standard_days=?,note=?,net_salary=?,data_status=?,data_warnings=?,source_synced_at=datetime('now','localtime') WHERE id=?"
-      ).bind(b.employee_name||'', b.employee_code||'', b.department||'', b.month||'', b.base_salary||0, b.kpi_bonus||0, b.allowance||0, b.deduction||0, b.overtime_pay||0, b.tax||0, b.insurance||0, b.work_days||0, b.standard_days||0, b.note||'', net, dataStatus, dataWarnings, id).run();
+        "UPDATE payroll SET employee_name=?,employee_code=?,department=?,month=?,base_salary=?,kpi_bonus=?,allowance=?,total_allowance=?,deduction=?,overtime_pay=?,tax=?,insurance=?,work_days=?,standard_days=?,note=?,total_pretax_income=?,net_income_after_tax=?,net_salary=?,transfer_amount=?,data_status=?,data_warnings=?,source_synced_at=datetime('now','localtime') WHERE id=?"
+      ).bind(
+        b.employee_name||'', b.employee_code||'', b.department||'', b.month||'',
+        b.base_salary||0, b.kpi_bonus||0, b.allowance||0, b.allowance||0, b.deduction||0,
+        b.overtime_pay||0, b.tax||0, b.insurance||0, b.work_days||0, b.standard_days||0,
+        b.note||'', calc.totalPretaxIncome, calc.netIncomeAfterTax, net, calc.transferAmount,
+        dataStatus, dataWarnings, id
+      ).run();
+      if (linkedInvoice && !isInvoiceLockedOrConfirmed(linkedInvoice)) {
+        await env.DB.prepare(
+          'UPDATE invoices SET base_salary=?,bonus=?,allowance=?,total_allowance=?,deduction=?,overtime_pay=?,tax=?,insurance=?,work_days=?,standard_days=?,note=?,total_pretax_income=?,net_income_after_tax=?,net_salary=?,transfer_amount=? WHERE id=?'
+        ).bind(
+          b.base_salary||0, b.kpi_bonus||0, b.allowance||0, b.allowance||0, b.deduction||0,
+          b.overtime_pay||0, b.tax||0, b.insurance||0, b.work_days||0, b.standard_days||0,
+          b.note||'', calc.totalPretaxIncome, calc.netIncomeAfterTax, net, calc.transferAmount, linkedInvoice.id
+        ).run();
+      }
       await env.DB.prepare(
         'INSERT INTO payroll_change_log (payroll_id,changed_by,changed_by_name,change_note,before_data,after_data) VALUES (?,?,?,?,?,?)'
       ).bind(id, me.id, me.full_name || '', changeNote, JSON.stringify(current), JSON.stringify({

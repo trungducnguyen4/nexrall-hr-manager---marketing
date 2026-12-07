@@ -32,11 +32,13 @@ function recordValues(record) {
   const standardDays = number(record.standard_days) || 23;
 
   const effectiveDays = officialDays + paidLeaveDays;
-  const incomeFromWork = number(record.work_income) || (
-    standardDays > 0 && (effectiveDays + probationDays) > 0
+  const hasExplicitWorkIncome = record.work_income !== undefined && record.work_income !== null && record.work_income !== '';
+  const hasRecordedAttendance = (effectiveDays + probationDays + unpaidLeaveDays) > 0;
+  const incomeFromWork = hasExplicitWorkIncome
+    ? number(record.work_income)
+    : (standardDays > 0 && hasRecordedAttendance
       ? Math.round(base * Math.min(effectiveDays + probationDays, standardDays) / standardDays)
-      : base
-  );
+      : base);
 
   const otHours = number(record.ot_normal_hours) + number(record.ot_weekend_hours) + number(record.ot_holiday_hours) || (number(record.approved_overtime_minutes) / 60);
   const overtime = number(record.ot_total_income || record.overtime_pay);
@@ -58,10 +60,13 @@ function recordValues(record) {
   const tax = number(record.tax);
   const mealAllowance = number(record.meal_allowance);
   const arrearsAddition = number(record.arrears_addition);
-  const arrearsDeduction = number(record.arrears_deduction || record.deduction);
+  const arrearsDeduction = number(record.deduction || record.arrears_deduction);
 
   const netIncomeAfterTax = number(record.net_income_after_tax) || (totalPretaxIncome - insurance - tax);
-  const transferAmount = number(record.transfer_amount) || (netIncomeAfterTax + mealAllowance + arrearsAddition - arrearsDeduction);
+  const computedTransfer = netIncomeAfterTax + mealAllowance + arrearsAddition - arrearsDeduction;
+  const transferAmount = record.transfer_amount !== undefined && record.transfer_amount !== null && number(record.transfer_amount) > 0
+    ? number(record.transfer_amount)
+    : (number(record.net_salary) > 0 ? number(record.net_salary) : computedTransfer);
 
   return {
     base,
