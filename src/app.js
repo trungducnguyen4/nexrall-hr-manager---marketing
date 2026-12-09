@@ -911,6 +911,12 @@ async function route() {
     loginScreen?.classList.add('hidden');
   }
 
+  if (me && me.must_change_password && path !== 'settings') {
+    toast('Bạn phải đổi mật khẩu mặc định trước khi sử dụng hệ thống', 'warning');
+    location.hash = '#/settings';
+    return;
+  }
+
   if (path === 'departments' || path === 'campaigns') {
     location.hash = '#/dashboard';
     return;

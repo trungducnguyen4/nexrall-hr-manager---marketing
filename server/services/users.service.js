@@ -1057,6 +1057,9 @@ export const UsersService = {
 
     const email = String(b.email || '').trim() || `${code.toLowerCase().replace(/[^a-z0-9]/g, '')}@pending.local`;
     const pw = b.password || 'Pass@123';
+    const mustChangePw = b.must_change_password !== undefined
+      ? (b.must_change_password ? 1 : 0)
+      : (!b.password || b.password === 'Pass@123' ? 1 : 0);
     const hash = typeof hashPasswordFn === 'function' ? await hashPasswordFn(pw) : pw;
     const ini = b.avatar_initials || (typeof nameInitialsFn === 'function' ? nameInitialsFn(fullName) : fullName.slice(0, 2).toUpperCase());
     const today = typeof vnTodayStrFn === 'function' ? vnTodayStrFn() : new Date().toISOString().slice(0, 10);
@@ -1068,7 +1071,7 @@ export const UsersService = {
 
     try {
       const r = await env.DB.prepare(
-        'INSERT INTO users (employee_code,employee_type,full_name,email,password_hash,role,department,position,avatar_color,avatar_initials,phone,salary,bank_account,bank_name,is_active,birth_date,gender,national_id,home_address,emergency_contact_name,emergency_contact_phone,direct_manager_id,work_location,contract_type,contract_start_date,contract_end_date,contract_signed_date,official_date,termination_date,allowance,insurance_salary,bank_account_holder,tax_code,social_insurance_number,insurance_hospital,avatar_url,national_id_document_url,degree_document_url,contract_document_url,personnel_decision_url,lifecycle_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+        'INSERT INTO users (employee_code,employee_type,full_name,email,password_hash,role,department,position,avatar_color,avatar_initials,phone,salary,bank_account,bank_name,is_active,birth_date,gender,national_id,home_address,emergency_contact_name,emergency_contact_phone,direct_manager_id,work_location,contract_type,contract_start_date,contract_end_date,contract_signed_date,official_date,termination_date,allowance,insurance_salary,bank_account_holder,tax_code,social_insurance_number,insurance_hospital,avatar_url,national_id_document_url,degree_document_url,contract_document_url,personnel_decision_url,lifecycle_status,must_change_password) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
       ).bind(
         code, empType, fullName, email, hash, b.role || 'employee', dept, position,
         avColor, ini, b.phone || '', b.salary || 0,
@@ -1081,7 +1084,8 @@ export const UsersService = {
         b.tax_code || '', b.social_insurance_number || '', b.insurance_hospital || '',
         b.avatar_url || '', b.national_id_document_url || '', b.degree_document_url || '',
         b.contract_document_url || '', b.personnel_decision_url || '',
-        b.lifecycle_status || (isTts ? 'Thực tập' : 'Chính thức')
+        b.lifecycle_status || (isTts ? 'Thực tập' : 'Chính thức'),
+        mustChangePw
       ).run();
       const newUserId = r.meta.last_row_id;
       if (typeof ensureCompanyChannelFn === 'function') {
