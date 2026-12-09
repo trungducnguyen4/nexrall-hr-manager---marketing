@@ -3,6 +3,7 @@
 // ════════════════════════════════════════════════════════════════════════════
 import { api } from '../api.js?v=20261209-recruitment-v1';
 import { esc } from '../utils.js?v=20261209-recruitment-v1';
+import { icon } from '../icons.js';
 
 const LOGO_URL = 'https://pub-84c3902526ad4c82b488275b43b39e3a.r2.dev/agent-assets/c2523c17-d234-4f27-8357-3fa41ad984f6/b3e0a752-24e6-4465-a2e3-f6f6286c520e.jpg';
 
@@ -20,7 +21,7 @@ export async function renderPublicApply(el, { slug = '', isAuthenticated = false
           </div>
           <div style="display:flex;align-items:center;gap:10px;">
             <a href="${isAuthenticated ? '#/recruitment' : '#/dashboard'}" style="display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:10px;border:1px solid #E2E8F0;background:#FFFFFF;color:#334155;font-size:13px;font-weight:600;text-decoration:none;">
-              ${isAuthenticated ? '← Quay lại Module Tuyển dụng' : 'Đăng nhập nội bộ'}
+              ${isAuthenticated ? `${icon('arrowLeft', 'xs')} <span>Quay lại Module Tuyển dụng</span>` : `${icon('user', 'xs')} <span>Đăng nhập nội bộ</span>`}
             </a>
           </div>
         </div>
@@ -137,6 +138,7 @@ export async function renderPublicApply(el, { slug = '', isAuthenticated = false
     </div>
 
     <style>
+      #copilot-fab, .copilot-fab, #copilot-root, .copilot-launcher { display: none !important; }
       @media (max-width: 860px) {
         #pub-apply-grid { grid-template-columns: 1fr !important; }
         #pub-form-card { position: static !important; }
@@ -218,10 +220,10 @@ export async function renderPublicApply(el, { slug = '', isAuthenticated = false
             <div style="font-size:15px;font-weight:700;color:#0F172A;">${esc(j.title)}</div>
             <span style="flex-shrink:0;padding:3px 8px;border-radius:999px;background:#ECFDF5;color:#047857;font-size:11.5px;font-weight:700;">${esc(j.salary_range)}</span>
           </div>
-          <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;font-size:12.5px;color:#64748B;">
-            <span>🏢 ${esc(j.department)}</span>
-            <span>📍 ${esc(j.location)}</span>
-            <span>⏱️ ${esc(j.employment_type)}</span>
+          <div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:6px;font-size:12.5px;color:#64748B;">
+            <span style="display:inline-flex;align-items:center;gap:4px;">${icon('building2', 'xs')} ${esc(j.department)}</span>
+            <span style="display:inline-flex;align-items:center;gap:4px;">${icon('mapPin', 'xs')} ${esc(j.location)}</span>
+            <span style="display:inline-flex;align-items:center;gap:4px;">${icon('clock3', 'xs')} ${esc(j.employment_type)}</span>
           </div>
         </div>
       `).join('');
@@ -336,11 +338,12 @@ export async function renderPublicApply(el, { slug = '', isAuthenticated = false
             Cảm ơn <strong>${esc(name)}</strong> đã ứng tuyển vào vị trí <strong>${esc(!isOther && selectedJob ? selectedJob.title : customPos)}</strong>.<br/>
             Hồ sơ của bạn đã được chuyển trực tiếp vào hệ thống Tuyển dụng của Phòng HCNS.
           </p>
-          <div style="padding:12px 14px;border-radius:12px;background:${emailSent ? '#ECFDF5' : '#F8FAFC'};border:1px solid ${emailSent ? '#A7F3D0' : '#E2E8F0'};font-size:13px;color:${emailSent ? '#065F46' : '#475569'};margin-bottom:18px;text-align:left;">
-            ${emailSent
-              ? `<strong>📧 Gmail tự động đã gửi:</strong> Vui lòng kiểm tra hộp thư <strong>${esc(email)}</strong> (kể cả mục Quảng cáo/Spam) để xem thư xác nhận.`
-              : `<strong>📋 Trạng thái tiếp nhận:</strong> ${esc(res.email_message || 'Phòng HCNS đã nhận được hồ sơ và sẽ liên hệ lại sớm nhất.')}`
-            }
+          <div style="padding:12px 14px;border-radius:12px;background:${emailSent ? '#ECFDF5' : '#F8FAFC'};border:1px solid ${emailSent ? '#A7F3D0' : '#E2E8F0'};font-size:13px;color:${emailSent ? '#065F46' : '#475569'};margin-bottom:18px;text-align:left;display:flex;align-items:flex-start;gap:8px;">
+            <span style="flex-shrink:0;margin-top:1px;">${icon(emailSent ? 'mail' : 'clipboardCheck', 'sm')}</span>
+            <span>${emailSent
+              ? `<strong>Gmail tự động đã gửi:</strong> Vui lòng kiểm tra hộp thư <strong>${esc(email)}</strong> (kể cả mục Quảng cáo/Spam) để xem thư xác nhận.`
+              : `<strong>Trạng thái tiếp nhận:</strong> ${esc(res.email_message || 'Phòng HCNS đã nhận được hồ sơ và sẽ liên hệ lại sớm nhất.')}`
+            }</span>
           </div>
           <button id="pub-apply-another" type="button" style="padding:10px 18px;border:1px solid #CBD5E1;border-radius:10px;background:#FFFFFF;color:#0F172A;font-size:13.5px;font-weight:600;cursor:pointer;">
             Nộp thêm hồ sơ khác

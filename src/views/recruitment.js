@@ -30,13 +30,13 @@ function stageInfo(key) {
 
 function emailBadgeHTML(status) {
   if (status === 'sent') {
-    return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#ECFDF5;color:#047857;font-size:11px;font-weight:700;">📧 Đã gửi Gmail</span>`;
+    return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#ECFDF5;color:#047857;font-size:11px;font-weight:700;">${icon('mail', 'xs')} <span>Đã gửi Gmail</span></span>`;
   }
   if (status === 'failed') {
-    return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#FEF2F2;color:#B91C1C;font-size:11px;font-weight:700;">⚠️ Lỗi gửi mail</span>`;
+    return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#FEF2F2;color:#B91C1C;font-size:11px;font-weight:700;">${icon('triangleAlert', 'xs')} <span>Lỗi gửi mail</span></span>`;
   }
   if (status === 'skipped') {
-    return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#F1F5F9;color:#64748B;font-size:11px;font-weight:600;">⏸️ Chưa bật auto-mail</span>`;
+    return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#F1F5F9;color:#64748B;font-size:11px;font-weight:600;">${icon('clock', 'xs')} <span>Chưa bật auto-mail</span></span>`;
   }
   return '';
 }
@@ -68,17 +68,17 @@ export async function renderRecruitment(el, me) {
         <div class="page-sub">${canManageAll ? 'Quản lý tin tuyển dụng công khai, hồ sơ ứng viên và tự động gửi Gmail qua n8n / Apps Script' : `Phạm vi quản lý: Phòng ${esc(me.department || '—')}`}</div>
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <button id="btn-copy-apply-link" class="btn-secondary btn-sm" type="button">🔗 Copy link ứng tuyển</button>
-        <a href="#/apply" target="_blank" rel="noopener" class="btn-secondary btn-sm" style="text-decoration:none;">🌐 Xem trang nộp đơn</a>
+        <button id="btn-copy-apply-link" class="btn-secondary btn-sm" type="button" style="display:inline-flex;align-items:center;gap:6px;">${icon('link', 'xs')} <span>Copy link ứng tuyển</span></button>
+        <a href="#/apply" target="_blank" rel="noopener" class="btn-secondary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;">${icon('externalLink', 'xs')} <span>Xem trang nộp đơn</span></a>
         <button id="btn-new-cand" class="btn-primary btn-sm" type="button">${icon('plus', 'xs')} <span>Thêm ứng viên</span></button>
       </div>
     </div>
 
     <!-- Navigation Tabs -->
     <div id="recruit-tabs" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px;border-bottom:1px solid var(--border,#e2e8f0);padding-bottom:10px;">
-      <button type="button" class="filter-chip active" data-tab="candidates">📋 Hồ sơ ứng viên</button>
-      <button type="button" class="filter-chip" data-tab="jobs">💼 Vị trí đang tuyển</button>
-      ${canManageAll ? `<button type="button" class="filter-chip" data-tab="automation">⚡ Tự động hóa Gmail &amp; n8n</button>` : ''}
+      <button type="button" class="filter-chip active" data-tab="candidates" style="display:inline-flex;align-items:center;gap:6px;">${icon('clipboardList', 'xs')} <span>Hồ sơ ứng viên</span></button>
+      <button type="button" class="filter-chip" data-tab="jobs" style="display:inline-flex;align-items:center;gap:6px;">${icon('briefcaseBusiness', 'xs')} <span>Vị trí đang tuyển</span></button>
+      ${canManageAll ? `<button type="button" class="filter-chip" data-tab="automation" style="display:inline-flex;align-items:center;gap:6px;">${icon('zap', 'xs')} <span>Tự động hóa Gmail &amp; n8n</span></button>` : ''}
     </div>
 
     <div id="recruit-tab-body">${loadingHTML()}</div>
@@ -223,21 +223,21 @@ export async function renderRecruitment(el, me) {
                   ${esc(c.position || 'Chưa rõ vị trí')} ${c.department ? `· <span style="color:#64748B;font-weight:500;">${esc(c.department)}</span>` : ''}
                 </div>
                 <div style="display:flex;flex-wrap:wrap;gap:12px;font-size:12.5px;color:#64748B;">
-                  ${c.email ? `<span>✉️ ${esc(c.email)}</span>` : ''}
-                  ${c.phone ? `<span>📞 ${esc(c.phone)}</span>` : ''}
-                  ${c.experience_years ? `<span>💼 ${esc(c.experience_years)}</span>` : ''}
-                  ${c.expected_salary ? `<span>💰 ${esc(c.expected_salary)}</span>` : ''}
-                  ${c.apply_date ? `<span>📅 ${fmtDate(c.apply_date)}</span>` : ''}
-                  ${c.source ? `<span>🌐 ${esc(c.source)}</span>` : ''}
+                  ${c.email ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('mail', 'xs')} ${esc(c.email)}</span>` : ''}
+                  ${c.phone ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('smartPhone', 'xs')} ${esc(c.phone)}</span>` : ''}
+                  ${c.experience_years ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('briefcaseBusiness', 'xs')} ${esc(c.experience_years)}</span>` : ''}
+                  ${c.expected_salary ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('banknote', 'xs')} ${esc(c.expected_salary)}</span>` : ''}
+                  ${c.apply_date ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('calendarDays', 'xs')} ${fmtDate(c.apply_date)}</span>` : ''}
+                  ${c.source ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('globe', 'xs')} ${esc(c.source)}</span>` : ''}
                 </div>
                 ${c.notes ? `<div style="margin-top:6px;font-size:12.5px;color:#475569;background:#F8FAFC;padding:8px 10px;border-radius:8px;">${esc(c.notes)}</div>` : ''}
               </div>
 
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                ${c.cv_url ? `<a href="${esc(c.cv_url)}" target="_blank" rel="noopener" class="btn-secondary btn-sm" style="text-decoration:none;">📄 Xem CV</a>` : ''}
-                <button type="button" class="btn-secondary btn-sm btn-resend-mail" data-id="${c.id}" ${!c.email ? 'disabled title="Ứng viên chưa có email"' : ''}>📧 Gửi Gmail</button>
-                <button type="button" class="btn-secondary btn-sm btn-edit-cand" data-id="${c.id}">✏️ Xử lý</button>
-                ${canManageAll ? `<button type="button" class="btn-secondary btn-sm btn-del-cand" data-id="${c.id}" style="color:#DC2626;">🗑️</button>` : ''}
+                ${c.cv_url ? `<a href="${esc(c.cv_url)}" target="_blank" rel="noopener" class="btn-secondary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center;gap:5px;">${icon('fileText', 'xs')} <span>Xem CV</span></a>` : ''}
+                <button type="button" class="btn-secondary btn-sm btn-resend-mail" data-id="${c.id}" style="display:inline-flex;align-items:center;gap:5px;" ${!c.email ? 'disabled title="Ứng viên chưa có email"' : ''}>${icon('mail', 'xs')} <span>Gửi Gmail</span></button>
+                <button type="button" class="btn-secondary btn-sm btn-edit-cand" data-id="${c.id}" style="display:inline-flex;align-items:center;gap:5px;">${icon('pencil', 'xs')} <span>Xử lý</span></button>
+                ${canManageAll ? `<button type="button" class="btn-secondary btn-sm btn-del-cand" data-id="${c.id}" style="color:#DC2626;display:inline-flex;align-items:center;" title="Xóa hồ sơ">${icon('trash2', 'xs')}</button>` : ''}
               </div>
             </div>
           </div>
@@ -266,7 +266,7 @@ export async function renderRecruitment(el, me) {
           } catch (err) {
             toast(err.message || 'Lỗi gửi Gmail', 'error');
             btn.disabled = false;
-            btn.textContent = '📧 Gửi Gmail';
+            btn.innerHTML = `${icon('mail', 'xs')} <span>Gửi Gmail</span>`;
           }
         });
       });
@@ -319,18 +319,18 @@ export async function renderRecruitment(el, me) {
                     </span>
                   </div>
                   <div style="font-size:13px;color:#64748B;display:flex;flex-wrap:wrap;gap:12px;margin-bottom:6px;">
-                    <span>🏢 ${esc(j.department)}</span>
-                    <span>📍 ${esc(j.location)}</span>
-                    <span>💰 ${esc(j.salary_range)}</span>
-                    <span>⏱️ ${esc(j.employment_type)}</span>
+                    <span style="display:inline-flex;align-items:center;gap:4px;">${icon('building2', 'xs')} ${esc(j.department)}</span>
+                    <span style="display:inline-flex;align-items:center;gap:4px;">${icon('mapPin', 'xs')} ${esc(j.location)}</span>
+                    <span style="display:inline-flex;align-items:center;gap:4px;">${icon('banknote', 'xs')} ${esc(j.salary_range)}</span>
+                    <span style="display:inline-flex;align-items:center;gap:4px;">${icon('clock3', 'xs')} ${esc(j.employment_type)}</span>
                   </div>
                   <div style="font-size:12px;color:#475569;">Link riêng: <code style="background:#F1F5F9;padding:2px 6px;border-radius:4px;">#/apply/${esc(j.slug)}</code></div>
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                  <button type="button" class="btn-secondary btn-sm btn-copy-job-link" data-slug="${esc(j.slug)}">🔗 Copy link</button>
+                  <button type="button" class="btn-secondary btn-sm btn-copy-job-link" data-slug="${esc(j.slug)}" style="display:inline-flex;align-items:center;gap:5px;">${icon('link', 'xs')} <span>Copy link</span></button>
                   ${canManageAll ? `
                     <button type="button" class="btn-secondary btn-sm btn-toggle-job" data-id="${j.id}" data-status="${j.status === 'open' ? 'closed' : 'open'}">${j.status === 'open' ? 'Đóng tin' : 'Mở lại'}</button>
-                    <button type="button" class="btn-secondary btn-sm btn-del-job" data-id="${j.id}" style="color:#DC2626;">🗑️</button>
+                    <button type="button" class="btn-secondary btn-sm btn-del-job" data-id="${j.id}" style="color:#DC2626;display:inline-flex;align-items:center;" title="Xóa tin">${icon('trash2', 'xs')}</button>
                   ` : ''}
                 </div>
               </div>
@@ -450,7 +450,7 @@ export async function renderRecruitment(el, me) {
             </div>
 
             <div style="display:flex;justify-content:flex-end;gap:10px;">
-              <button type="submit" id="btn-save-auto" class="btn-primary btn-sm">💾 Lưu cấu hình Automation</button>
+              <button type="submit" id="btn-save-auto" class="btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:6px;">${icon('save', 'xs')} <span>Lưu cấu hình Automation</span></button>
             </div>
           </form>
 
@@ -461,7 +461,7 @@ export async function renderRecruitment(el, me) {
               <div style="font-size:12.5px;color:#64748B;margin-bottom:12px;">Bắn ngay 1 sự kiện <code>candidate.applied</code> mẫu sang n8n / Apps Script để xác nhận Gmail gửi thành công.</div>
               <div style="display:flex;gap:8px;">
                 <input id="test-email-input" class="input" type="email" value="${esc(me.email || '')}" placeholder="email-cua-ban@gmail.com" style="flex:1;"/>
-                <button type="button" id="btn-test-auto" class="btn-primary btn-sm">🚀 Gửi thử</button>
+                <button type="button" id="btn-test-auto" class="btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:6px;">${icon('send', 'xs')} <span>Gửi thử</span></button>
               </div>
               <div id="test-auto-result" style="margin-top:10px;font-size:12.5px;display:none;"></div>
             </div>
@@ -545,7 +545,7 @@ export async function renderRecruitment(el, me) {
           resEl.textContent = `✗ ${err.message}`;
         } finally {
           btn.disabled = false;
-          btn.textContent = '🚀 Gửi thử';
+          btn.innerHTML = `${icon('send', 'xs')} <span>Gửi thử</span>`;
         }
       });
     } catch (err) {
