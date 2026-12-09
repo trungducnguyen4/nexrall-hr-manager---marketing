@@ -58,6 +58,17 @@ export default {
   },
 
   async scheduled(event, env) {
+    if (event?.cron === '*/10 * * * *') {
+      const target = String(env?.N8N_KEEPALIVE_URL || 'https://netviet-hr-n8n.onrender.com/healthz').trim();
+      if (target) {
+        try {
+          await fetch(target, { method: 'GET', headers: { 'User-Agent': 'NetViet-HR-KeepAlive/1.0' } });
+        } catch (err) {
+          console.warn('n8n keep-alive ping failed:', err?.message || err);
+        }
+      }
+      return;
+    }
     return handleScheduled(event, env);
   },
 };
