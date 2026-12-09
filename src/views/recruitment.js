@@ -647,24 +647,51 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
           </select>
         </div>
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <div id="cf-interview-box" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px;border-radius:10px;background:#FFF7F5;border:1px solid #FED7AA;">
         <div>
-          <label class="field-label">Lịch phỏng vấn (nếu có)</label>
-          <input id="cf-interview" class="input" placeholder="VD: 09:30 Thứ 5, 18/12" value="${esc(cand?.interview_at || '')}" style="width:100%;"/>
+          <label class="field-label" id="cf-interview-label">Lịch phỏng vấn <span id="cf-interview-req" style="color:#DC2626;display:none;">*</span></label>
+          <input id="cf-interview" class="input" placeholder="VD: 09:30 Thứ 5, 18/12/2026" value="${esc(cand?.interview_at || '')}" style="width:100%;"/>
         </div>
+        <div>
+          <label class="field-label">Địa điểm / Link Google Meet</label>
+          <input id="cf-interview-loc" class="input" placeholder="VD: Văn phòng HCM hoặc link Meet" value="${esc(cand?.interview_location || '')}" style="width:100%;"/>
+        </div>
+      </div>
+      <div id="cf-offer-box" style="display:none;flex-direction:column;gap:10px;padding:12px;border-radius:10px;background:#F0FDF4;border:1px solid #BBF7D0;">
+        <div style="font-size:12.5px;font-weight:700;color:#166534;">Thông tin Thư mời nhận việc (Offer Letter — sẽ tạo file đính kèm Gmail)</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label class="field-label">Ngày dự kiến nhận việc</label>
+            <input id="cf-offer-start" class="input" placeholder="VD: 05/01/2027" value="${esc(cand?.offer_start_date || '')}" style="width:100%;"/>
+          </div>
+          <div>
+            <label class="field-label">Mức lương đề xuất (Gross/Net)</label>
+            <input id="cf-offer-salary" class="input" placeholder="VD: 18.000.000 VNĐ (Gross)" value="${esc(cand?.offer_salary || cand?.expected_salary || '')}" style="width:100%;"/>
+          </div>
+          <div>
+            <label class="field-label">Thời gian thử việc</label>
+            <input id="cf-offer-probation" class="input" placeholder="VD: 02 tháng (85% lương)" value="${esc(cand?.offer_probation || '02 tháng (85% lương chính thức)')}" style="width:100%;"/>
+          </div>
+          <div>
+            <label class="field-label">Hạn xác nhận Offer</label>
+            <input id="cf-offer-deadline" class="input" placeholder="VD: 17h00 ngày 15/12/2026" value="${esc(cand?.offer_deadline || '')}" style="width:100%;"/>
+          </div>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
         <div>
           <label class="field-label">Nguồn ứng tuyển</label>
           <select id="cf-source" class="input" style="width:100%;">
             ${SOURCES.map(s => `<option value="${esc(s)}" ${(cand?.source || 'Trang tuyển dụng NetViet') === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
           </select>
         </div>
+        <div>
+          <label class="field-label">Link CV / Portfolio</label>
+          <input id="cf-cv" class="input" type="url" value="${esc(cand?.cv_url || '')}" placeholder="https://..." style="width:100%;"/>
+        </div>
       </div>
       <div>
-        <label class="field-label">Link CV / Portfolio</label>
-        <input id="cf-cv" class="input" type="url" value="${esc(cand?.cv_url || '')}" placeholder="https://..." style="width:100%;"/>
-      </div>
-      <div>
-        <label class="field-label">Ghi chú / Nhận xét phỏng vấn</label>
+        <label class="field-label">Ghi chú nội bộ HCNS <span style="font-weight:400;color:#64748B;">(chỉ lưu nội bộ — KHÔNG gửi cho ứng viên)</span></label>
         <textarea id="cf-notes" class="input" rows="3" style="width:100%;">${esc(cand?.notes || '')}</textarea>
       </div>
       <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
@@ -678,17 +705,44 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
     </form>
   `);
 
+  const stageEl = document.getElementById('cf-stage');
+  const interviewInput = document.getElementById('cf-interview');
+  const interviewReq = document.getElementById('cf-interview-req');
+  const offerBox = document.getElementById('cf-offer-box');
+
+  function syncStageFields() {
+    const st = stageEl?.value || '';
+    const needInterview = st === 'interview1' || st === 'interview2';
+    if (interviewInput) interviewInput.required = needInterview;
+    if (interviewReq) interviewReq.style.display = needInterview ? 'inline' : 'none';
+    if (offerBox) offerBox.style.display = st === 'offer' ? 'flex' : 'none';
+  }
+  stageEl?.addEventListener('change', syncStageFields);
+  syncStageFields();
+
   document.getElementById('cf-cancel')?.addEventListener('click', closeModal);
   document.getElementById('cand-modal-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const stageVal = document.getElementById('cf-stage').value;
+    const interviewVal = document.getElementById('cf-interview').value.trim();
+    if ((stageVal === 'interview1' || stageVal === 'interview2') && !interviewVal) {
+      toast('Vui lòng nhập Ngày giờ phỏng vấn trước khi chuyển sang Phỏng vấn vòng 1 / vòng 2!', 'error');
+      document.getElementById('cf-interview')?.focus();
+      return;
+    }
     const payload = {
       name: document.getElementById('cf-name').value.trim(),
       position: document.getElementById('cf-pos').value.trim(),
       email: document.getElementById('cf-email').value.trim(),
       phone: document.getElementById('cf-phone').value.trim(),
       department: document.getElementById('cf-dept').value,
-      stage: document.getElementById('cf-stage').value,
-      interview_at: document.getElementById('cf-interview').value.trim(),
+      stage: stageVal,
+      interview_at: interviewVal,
+      interview_location: document.getElementById('cf-interview-loc').value.trim(),
+      offer_start_date: document.getElementById('cf-offer-start').value.trim(),
+      offer_salary: document.getElementById('cf-offer-salary').value.trim(),
+      offer_probation: document.getElementById('cf-offer-probation').value.trim(),
+      offer_deadline: document.getElementById('cf-offer-deadline').value.trim(),
       source: document.getElementById('cf-source').value,
       cv_url: document.getElementById('cf-cv').value.trim(),
       notes: document.getElementById('cf-notes').value.trim(),

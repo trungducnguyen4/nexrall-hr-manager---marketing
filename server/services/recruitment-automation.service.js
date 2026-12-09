@@ -13,6 +13,8 @@ const STAGE_LABELS = {
   rejected: 'Từ chối',
 };
 
+const NETVIET_LOGO_URL = 'https://pub-84c3902526ad4c82b488275b43b39e3a.r2.dev/agent-assets/c2523c17-d234-4f27-8357-3fa41ad984f6/b3e0a752-24e6-4465-a2e3-f6f6286c520e.jpg';
+
 const DEFAULT_SETTINGS = {
   provider: 'n8n_webhook',
   webhook_url: '',
@@ -25,16 +27,16 @@ const DEFAULT_SETTINGS = {
   auto_stage_email_enabled: 1,
   subject_applied: '[{{company_name}}] Xác nhận đã tiếp nhận hồ sơ ứng tuyển {{position}} ({{application_code}})',
   body_applied:
-    'Chào {{name}},\n\nCảm ơn bạn đã quan tâm và nộp hồ sơ ứng tuyển vị trí {{position}} ({{department}}) tại {{company_name}}.\n\n• Mã hồ sơ của bạn: {{application_code}}\n• Trạng thái hiện tại: Mới tiếp nhận\n\nBộ phận Tuyển dụng (HCNS) sẽ xem xét hồ sơ của bạn trong vòng 2–3 ngày làm việc và liên hệ lại qua email hoặc số điện thoại này nếu phù hợp.\n\nTrân trọng,\n{{sender_name}}',
+    'Chào **{{name}}**,\n\nCảm ơn bạn đã quan tâm và nộp hồ sơ ứng tuyển vị trí **{{position}}** ({{department}}) tại **{{company_name}}**.\n\n• **Mã hồ sơ:** {{application_code}}\n• **Trạng thái hiện tại:** Mới tiếp nhận\n\nBộ phận Tuyển dụng (HCNS) sẽ xem xét hồ sơ của bạn trong vòng **2–3 ngày làm việc** và liên hệ lại qua email hoặc số điện thoại này nếu phù hợp.\n\nTrân trọng,\n**{{sender_name}}**',
   subject_interview: '[{{company_name}}] Thư mời phỏng vấn vị trí {{position}} ({{application_code}})',
   body_interview:
-    'Chào {{name}},\n\nChúc mừng hồ sơ ({{application_code}}) của bạn đã vượt qua vòng sàng lọc cho vị trí {{position}} tại {{company_name}}.\n\n• Lịch phỏng vấn dự kiến: {{interview_at}}\n• Ghi chú từ HCNS: {{notes}}\n\nVui lòng phản hồi lại email này để xác nhận tham gia buổi phỏng vấn.\n\nTrân trọng,\n{{sender_name}}',
-  subject_offer: '[{{company_name}}] Thư mời nhận việc (Offer Letter) — {{position}}',
+    'Chào **{{name}}**,\n\nChúc mừng hồ sơ (**{{application_code}}**) của bạn đã vượt qua vòng sàng lọc cho vị trí **{{position}}** ({{department}}) tại **{{company_name}}**.\n\n• **Vòng phỏng vấn:** {{stage_label}}\n• **Thời gian phỏng vấn:** {{interview_at}}\n• **Địa điểm / Hình thức:** {{interview_location}}\n\nVui lòng **phản hồi lại email này** để xác nhận tham gia buổi phỏng vấn đúng giờ.\n\nTrân trọng,\n**{{sender_name}}**',
+  subject_offer: '[{{company_name}}] Thư mời nhận việc (Offer Letter) — {{position}} ({{application_code}})',
   body_offer:
-    'Chào {{name}},\n\nChúc mừng bạn đã vượt qua các vòng phỏng vấn! {{company_name}} trân trọng gửi tới bạn Đề nghị nhận việc cho vị trí {{position}} ({{department}}).\n\n• Mã hồ sơ: {{application_code}}\n• Ghi chú chi tiết: {{notes}}\n\nPhòng HCNS sẽ liên hệ trực tiếp để trao đổi chi tiết về ngày nhận việc và chế độ đãi ngộ.\n\nTrân trọng,\n{{sender_name}}',
+    'Chào **{{name}}**,\n\nChúc mừng bạn đã xuất sắc vượt qua các vòng phỏng vấn! **{{company_name}}** trân trọng gửi tới bạn **Thư mời nhận việc (Offer Letter)** cho vị trí **{{position}}** ({{department}}).\n\n• **Mã hồ sơ:** {{application_code}}\n• **Ngày dự kiến nhận việc:** {{offer_start_date}}\n• **Mức lương đề xuất:** {{offer_salary}}\n• **Thời gian thử việc:** {{offer_probation}}\n• **Thời hạn xác nhận Offer:** {{offer_deadline}}\n\nChúng tôi có **đính kèm bản Thư mời nhận việc chính thức** trong email này. Bạn vui lòng xem kỹ các điều khoản và phản hồi xác nhận cho Phòng HCNS trước thời hạn trên.\n\nTrân trọng,\n**{{sender_name}}**',
   subject_rejected: '[{{company_name}}] Phản hồi hồ sơ ứng tuyển vị trí {{position}}',
   body_rejected:
-    'Chào {{name}},\n\nCảm ơn bạn đã dành thời gian ứng tuyển vị trí {{position}} tại {{company_name}}.\n\nSau khi cân nhắc kỹ lưỡng, rất tiếc ở thời điểm hiện tại hồ sơ của bạn chưa thật sự phù hợp với yêu cầu của vị trí này. Chúng tôi xin phép lưu lại hồ sơ ({{application_code}}) để liên hệ ngay khi có cơ hội phù hợp hơn.\n\nChúc bạn nhiều sức khỏe và sớm tìm được công việc ưng ý!\n\nTrân trọng,\n{{sender_name}}',
+    'Chào **{{name}}**,\n\nCảm ơn bạn đã dành thời gian ứng tuyển vị trí **{{position}}** tại **{{company_name}}**.\n\nSau khi cân nhắc kỹ lưỡng, rất tiếc ở thời điểm hiện tại hồ sơ của bạn chưa thật sự phù hợp với yêu cầu của vị trí này. Chúng tôi xin phép lưu lại hồ sơ (**{{application_code}}**) để liên hệ ngay khi có cơ hội phù hợp hơn.\n\nChúc bạn nhiều sức khỏe và sớm tìm được công việc ưng ý!\n\nTrân trọng,\n**{{sender_name}}**',
 };
 
 const DEFAULT_JOBS = [
@@ -100,6 +102,11 @@ export async function ensureRecruitmentSchema(env) {
     "ALTER TABLE candidates ADD COLUMN ai_skills TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN ai_recommendation TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN external_message_id TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN interview_location TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN offer_start_date TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN offer_salary TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN offer_probation TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN offer_deadline TEXT DEFAULT ''",
   ];
   for (const sql of alterCols) {
     try { await env.DB.prepare(sql).run(); } catch (_) {}
@@ -293,27 +300,184 @@ function escapeHtml(text) {
     .replace(/'/g, '&#39;');
 }
 
+function formatInlineMarkdown(text) {
+  return escapeHtml(text).replace(/\*\*(.+?)\*\*/g, '<strong style="color:#0f172a;font-weight:700;">$1</strong>');
+}
+
+function utf8ToBase64(str) {
+  const bytes = new TextEncoder().encode(String(str || ''));
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+export function buildOfferLetterHtml({ candidate, companyName, senderName, replyToEmail }) {
+  const appCode = candidate?.application_code || generateApplicationCode(candidate?.id || 0);
+  const today = new Date();
+  const dateStr = `ngày ${String(today.getDate()).padStart(2, '0')} tháng ${String(today.getMonth() + 1).padStart(2, '0')} năm ${today.getFullYear()}`;
+  const startDate = candidate?.offer_start_date || 'Theo thỏa thuận cùng Phòng HCNS';
+  const salary = candidate?.offer_salary || candidate?.expected_salary || 'Theo thỏa thuận khi phỏng vấn';
+  const probation = candidate?.offer_probation || '02 tháng (hưởng 85% mức lương chính thức)';
+  const deadline = candidate?.offer_deadline || 'Trong vòng 03 ngày làm việc kể từ ngày nhận thư';
+  const workLocation = candidate?.interview_location || 'Văn phòng NetViet Media — TP. Hồ Chí Minh';
+
+  return `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8"/>
+  <title>Thư Mời Nhận Việc (Offer Letter) — ${escapeHtml(candidate?.name || 'Ứng viên')}</title>
+  <style>
+    body { margin:0; padding:24px; background:#f8fafc; font-family:'Segoe UI',Roboto,Arial,sans-serif; color:#1e293b; font-size:14px; line-height:1.65; }
+    .sheet { max-width:780px; margin:0 auto; background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:36px 44px; box-shadow:0 4px 20px rgba(15,23,42,0.06); }
+    .header { display:flex; justify-content:space-between; align-items:center; border-bottom:3px solid #EE4D2D; padding-bottom:16px; margin-bottom:20px; }
+    .logo { height:48px; border-radius:8px; }
+    .company-meta { text-align:right; font-size:12px; color:#475569; }
+    .title { text-align:center; margin:20px 0; }
+    .title h1 { margin:0; font-size:22px; color:#EE4D2D; letter-spacing:0.03em; }
+    .title .sub { font-size:13px; color:#64748b; font-weight:600; margin-top:4px; }
+    .section { margin:18px 0; }
+    .section h2 { font-size:15px; color:#0f172a; border-left:4px solid #EE4D2D; padding-left:10px; margin:0 0 10px; }
+    .info-table { width:100%; border-collapse:collapse; margin-top:6px; }
+    .info-table td { padding:7px 10px; border-bottom:1px solid #f1f5f9; vertical-align:top; }
+    .info-table td:first-child { width:34%; font-weight:700; color:#334155; }
+    .sign-grid { display:flex; justify-content:space-between; gap:24px; margin-top:32px; padding-top:18px; border-top:1px dashed #cbd5e1; }
+    .sign-box { width:46%; text-align:center; }
+    .sign-space { height:68px; }
+    @media print { body { background:#fff; padding:0; } .sheet { border:none; box-shadow:none; padding:12mm; } }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="header">
+      <img class="logo" src="${NETVIET_LOGO_URL}" alt="NetViet HR Pro"/>
+      <div class="company-meta">
+        <div style="font-weight:700;font-size:14px;color:#0f172a;">${escapeHtml(companyName || 'NetViet Marketing Pro')}</div>
+        <div>Phòng Hành chính Nhân sự (HCNS)</div>
+        <div>Mã hồ sơ: <strong>${escapeHtml(appCode)}</strong></div>
+      </div>
+    </div>
+
+    <div style="text-align:right;font-style:italic;color:#64748b;font-size:13px;">TP. Hồ Chí Minh, ${dateStr}</div>
+
+    <div class="title">
+      <h1>THƯ MỜI NHẬN VIỆC</h1>
+      <div class="sub">(JOB OFFER LETTER)</div>
+    </div>
+
+    <p><strong>Kính gửi Anh/Chị:</strong> <strong>${escapeHtml(candidate?.name || 'Ứng viên')}</strong><br/>
+    <strong>Email:</strong> ${escapeHtml(candidate?.email || '—')} &nbsp;|&nbsp; <strong>Số điện thoại:</strong> ${escapeHtml(candidate?.phone || '—')}</p>
+
+    <p>Thay mặt Ban Giám đốc và Phòng Hành chính Nhân sự <strong>${escapeHtml(companyName || 'NetViet Marketing Pro')}</strong>, chúng tôi xin chúc mừng Anh/Chị đã xuất sắc vượt qua các vòng phỏng vấn và trân trọng gửi lời mời Anh/Chị chính thức gia nhập đội ngũ của chúng tôi với các thông tin chi tiết sau:</p>
+
+    <div class="section">
+      <h2>1. Thông tin công việc</h2>
+      <table class="info-table">
+        <tr><td>Vị trí / Chức danh</td><td><strong>${escapeHtml(candidate?.position || '—')}</strong></td></tr>
+        <tr><td>Phòng ban trực thuộc</td><td><strong>${escapeHtml(candidate?.department || '—')}</strong></td></tr>
+        <tr><td>Địa điểm làm việc</td><td>${escapeHtml(workLocation)}</td></tr>
+      </table>
+    </div>
+
+    <div class="section">
+      <h2>2. Thời gian làm việc &amp; Ngày nhận việc</h2>
+      <table class="info-table">
+        <tr><td>Ngày dự kiến nhận việc</td><td><strong>${escapeHtml(startDate)}</strong></td></tr>
+        <tr><td>Giờ làm việc tiêu chuẩn</td><td>Thứ 2 – Thứ 6 (Sáng: 08:30 – 12:00, Chiều: 13:30 – 17:30)</td></tr>
+      </table>
+    </div>
+
+    <div class="section">
+      <h2>3. Chế độ lương thưởng &amp; Phúc lợi</h2>
+      <table class="info-table">
+        <tr><td>Mức lương đề xuất</td><td><strong>${escapeHtml(salary)}</strong></td></tr>
+        <tr><td>Thời gian thử việc</td><td><strong>${escapeHtml(probation)}</strong></td></tr>
+        <tr><td>Phúc lợi &amp; Bảo hiểm</td><td>Tham gia đầy đủ BHXH, BHYT, BHTN theo Bộ luật Lao động sau thử việc; thưởng KPI, lương tháng 13, phép năm và các hoạt động nội bộ.</td></tr>
+      </table>
+    </div>
+
+    <div class="section">
+      <h2>4. Hồ sơ cần chuẩn bị vào ngày nhận việc</h2>
+      <ul style="margin:6px 0 0 18px;padding:0;">
+        <li>Căn cước công dân (bản sao công chứng).</li>
+        <li>Sơ yếu lý lịch có xác nhận địa phương (trong vòng 06 tháng).</li>
+        <li>Bằng cấp / chứng chỉ liên quan (bản sao) và 02 ảnh thẻ 3x4.</li>
+      </ul>
+    </div>
+
+    <div class="section">
+      <h2>5. Thời hạn xác nhận Thư mời nhận việc</h2>
+      <p>Anh/Chị vui lòng phản hồi xác nhận đồng ý nhận việc (qua email này hoặc ký xác nhận bên dưới) <strong>trước ${escapeHtml(deadline)}</strong>. Mọi thắc mắc xin liên hệ <strong>${escapeHtml(senderName || 'Phòng HCNS')}</strong>${replyToEmail ? ` (${escapeHtml(replyToEmail)})` : ''}.</p>
+    </div>
+
+    <div class="sign-grid">
+      <div class="sign-box">
+        <strong>ĐẠI DIỆN DOANH NGHIỆP</strong>
+        <div style="font-size:12px;color:#64748b;">(Ký, ghi rõ họ tên &amp; đóng dấu)</div>
+        <div class="sign-space"></div>
+        <strong>${escapeHtml(senderName || 'Phòng HCNS — NetViet Marketing Pro')}</strong>
+      </div>
+      <div class="sign-box">
+        <strong>XÁC NHẬN CỦA ỨNG VIÊN</strong>
+        <div style="font-size:12px;color:#64748b;">(Ký và ghi rõ họ tên)</div>
+        <div class="sign-space"></div>
+        <strong>${escapeHtml(candidate?.name || 'Ứng viên')}</strong>
+      </div>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+export function buildOfferLetterAttachment({ candidate, companyName, senderName, replyToEmail }) {
+  const appCode = candidate?.application_code || generateApplicationCode(candidate?.id || 0);
+  const html = buildOfferLetterHtml({ candidate, companyName, senderName, replyToEmail });
+  return {
+    filename: `Thu-Moi-Nhan-Viec-${appCode}.html`,
+    mimeType: 'text/html',
+    content_base64: utf8ToBase64(html),
+  };
+}
+
 export function buildHtmlEmail({ subject, textBody, companyName, applicationCode }) {
   const paragraphs = String(textBody || '')
     .split(/\n{2,}/)
-    .map(p => `<p style="margin:0 0 14px;line-height:1.65;color:#1e293b;font-size:15px;">${escapeHtml(p).replace(/\n/g, '<br/>')}</p>`)
+    .map(block => {
+      const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
+      const isBulletBox = lines.length > 0 && lines.every(l => l.startsWith('•') || l.startsWith('- '));
+      if (isBulletBox) {
+        const items = lines
+          .map(l => `<div style="padding:5px 0;font-size:14.5px;color:#1e293b;">${formatInlineMarkdown(l)}</div>`)
+          .join('');
+        return `<div style="margin:0 0 16px;padding:14px 18px;background:#FFF7F5;border-left:4px solid #EE4D2D;border-radius:8px;">${items}</div>`;
+      }
+      return `<p style="margin:0 0 14px;line-height:1.68;color:#1e293b;font-size:15px;">${lines.map(formatInlineMarkdown).join('<br/>')}</p>`;
+    })
     .join('');
 
   return `<!DOCTYPE html>
 <html lang="vi">
 <head><meta charset="utf-8"><title>${escapeHtml(subject)}</title></head>
 <body style="margin:0;padding:24px;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
-  <div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:14px;border:1px solid #e2e8f0;overflow:hidden;">
+  <div style="max-width:620px;margin:0 auto;background:#ffffff;border-radius:14px;border:1px solid #e2e8f0;overflow:hidden;">
     <div style="background:#EE4D2D;padding:20px 28px;color:#ffffff;">
-      <div style="font-size:18px;font-weight:700;letter-spacing:-0.01em;">${escapeHtml(companyName || 'NetViet Marketing Pro')}</div>
-      <div style="font-size:12px;opacity:0.9;margin-top:4px;">Hệ thống Tuyển dụng &amp; Quản trị Nhân sự</div>
+      <table role="presentation" style="width:100%;border-collapse:collapse;">
+        <tr>
+          <td style="width:118px;vertical-align:middle;">
+            <img src="${NETVIET_LOGO_URL}" alt="NetViet HR Pro" style="height:40px;width:auto;display:block;background:#ffffff;padding:4px 8px;border-radius:8px;"/>
+          </td>
+          <td style="vertical-align:middle;padding-left:14px;">
+            <div style="font-size:17px;font-weight:700;letter-spacing:-0.01em;color:#ffffff;">${escapeHtml(companyName || 'NetViet Marketing Pro')}</div>
+            <div style="font-size:12px;opacity:0.92;margin-top:2px;color:#ffffff;">Hệ thống Tuyển dụng &amp; Quản trị Nhân sự</div>
+          </td>
+        </tr>
+      </table>
     </div>
     <div style="padding:28px;">
-      ${applicationCode ? `<div style="display:inline-block;padding:4px 10px;border-radius:999px;background:#FFF3F0;color:#EE4D2D;font-size:12px;font-weight:700;margin-bottom:16px;">Mã hồ sơ: ${escapeHtml(applicationCode)}</div>` : ''}
+      ${applicationCode ? `<div style="display:inline-block;padding:5px 12px;border-radius:999px;background:#FFF3F0;color:#EE4D2D;font-size:12px;font-weight:700;margin-bottom:16px;">Mã hồ sơ: ${escapeHtml(applicationCode)}</div>` : ''}
       ${paragraphs}
     </div>
     <div style="padding:16px 28px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">
-      Email này được gửi tự động từ hệ thống Tuyển dụng ${escapeHtml(companyName || 'NetViet Marketing Pro')}.
+      Email này được gửi tự động từ hệ thống Tuyển dụng <strong>${escapeHtml(companyName || 'NetViet Marketing Pro')}</strong>.
     </div>
   </div>
 </body>
@@ -371,6 +535,7 @@ export async function dispatchRecruitmentEvent(env, {
   const recipientEmail = String(candidate?.email || '').trim();
   const appCode = candidate?.application_code || (candidate?.id ? generateApplicationCode(candidate.id) : 'TEST-0001');
 
+  // SECURITY: Never expose internal HCNS notes to candidate-facing emails
   const vars = {
     name: candidate?.name || 'Ứng viên',
     email: recipientEmail,
@@ -382,25 +547,38 @@ export async function dispatchRecruitmentEvent(env, {
     sender_name: settings.sender_name || `Phòng HCNS — ${companyName}`,
     stage_label: STAGE_LABELS[candidate?.stage] || candidate?.stage || 'Mới tiếp nhận',
     interview_at: candidate?.interview_at || 'Sẽ thông báo cụ thể qua điện thoại/email',
-    notes: candidate?.notes || 'Không có ghi chú thêm',
+    interview_location: candidate?.interview_location || 'Văn phòng NetViet Media (hoặc Google Meet — HCNS sẽ gửi link trước buổi phỏng vấn)',
+    offer_start_date: candidate?.offer_start_date || 'Theo thỏa thuận cùng Phòng HCNS',
+    offer_salary: candidate?.offer_salary || candidate?.expected_salary || 'Theo thỏa thuận khi phỏng vấn',
+    offer_probation: candidate?.offer_probation || '02 tháng (85% lương chính thức)',
+    offer_deadline: candidate?.offer_deadline || 'Trong vòng 03 ngày làm việc kể từ ngày nhận thư',
   };
 
   let subjectTpl = settings.subject_applied || DEFAULT_SETTINGS.subject_applied;
   let bodyTpl = settings.body_applied || DEFAULT_SETTINGS.body_applied;
   if (eventType === 'candidate.interview') {
     subjectTpl = settings.subject_interview || DEFAULT_SETTINGS.subject_interview;
-    bodyTpl = settings.body_interview || DEFAULT_SETTINGS.body_interview;
+    bodyTpl = DEFAULT_SETTINGS.body_interview;
   } else if (eventType === 'candidate.offer') {
     subjectTpl = settings.subject_offer || DEFAULT_SETTINGS.subject_offer;
-    bodyTpl = settings.body_offer || DEFAULT_SETTINGS.body_offer;
+    bodyTpl = DEFAULT_SETTINGS.body_offer;
   } else if (eventType === 'candidate.rejected') {
     subjectTpl = settings.subject_rejected || DEFAULT_SETTINGS.subject_rejected;
     bodyTpl = settings.body_rejected || DEFAULT_SETTINGS.body_rejected;
   }
 
+  // Strip any legacy {{notes}} lines if an older DB template still contains it
+  bodyTpl = String(bodyTpl || '')
+    .split('\n')
+    .filter(line => !/\{\{\s*notes\s*\}\}/i.test(line))
+    .join('\n');
+
   const subject = renderEmailTemplate(subjectTpl, vars);
-  const textBody = renderEmailTemplate(bodyTpl, vars);
-  const htmlBody = buildHtmlEmail({ subject, textBody, companyName, applicationCode: appCode });
+  const textBody = renderEmailTemplate(bodyTpl, vars).replace(/\*\*/g, '');
+  const htmlBody = buildHtmlEmail({ subject, textBody: renderEmailTemplate(bodyTpl, vars), companyName, applicationCode: appCode });
+  const attachments = eventType === 'candidate.offer'
+    ? [buildOfferLetterAttachment({ candidate: { ...candidate, application_code: appCode }, companyName, senderName: vars.sender_name, replyToEmail: settings.reply_to_email || '' })]
+    : [];
 
   // Check if auto-send is disabled
   const isApplied = eventType === 'candidate.applied';
@@ -442,7 +620,11 @@ export async function dispatchRecruitmentEvent(env, {
             expected_salary: candidate?.expected_salary || '',
             experience_years: candidate?.experience_years || '',
             interview_at: candidate?.interview_at || '',
-            notes: candidate?.notes || '',
+            interview_location: candidate?.interview_location || '',
+            offer_start_date: candidate?.offer_start_date || '',
+            offer_salary: candidate?.offer_salary || '',
+            offer_probation: candidate?.offer_probation || '',
+            offer_deadline: candidate?.offer_deadline || '',
           },
           email: {
             to: recipientEmail,
@@ -451,6 +633,7 @@ export async function dispatchRecruitmentEvent(env, {
             html: htmlBody,
             sender_name: vars.sender_name,
             reply_to: settings.reply_to_email || '',
+            attachments,
           },
         };
         const payloadText = JSON.stringify(payloadObj);
