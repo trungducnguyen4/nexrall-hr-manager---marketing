@@ -503,9 +503,18 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
     if (request.method === 'PUT') {
       const previousStage = existing.stage;
       const b = await request.json();
+      const targetStage = b.stage !== undefined ? b.stage : existing.stage;
+      const effectiveInterviewAt = b.interview_at !== undefined
+        ? String(b.interview_at || '').trim()
+        : String(existing.interview_at || '').trim();
+      if ((targetStage === 'interview1' || targetStage === 'interview2') && !effectiveInterviewAt) {
+        return json({ error: 'Vui lòng nhập Ngày giờ phỏng vấn khi chuyển sang Phỏng vấn vòng 1 / vòng 2.' }, 400);
+      }
       const cols = [
         'name', 'position', 'department', 'apply_date', 'source', 'stage',
-        'notes', 'email', 'phone', 'cv_url', 'expected_salary', 'experience_years', 'interview_at',
+        'notes', 'email', 'phone', 'cv_url', 'expected_salary', 'experience_years',
+        'interview_at', 'interview_location',
+        'offer_start_date', 'offer_salary', 'offer_probation', 'offer_deadline',
       ];
       const setStrs = [];
       const vals = [];

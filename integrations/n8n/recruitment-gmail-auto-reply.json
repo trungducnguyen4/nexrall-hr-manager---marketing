@@ -1,5 +1,5 @@
 {
-  "name": "NetViet HR — Tuyển dụng Tự động gửi Gmail",
+  "name": "NetViet HR — Tuyển dụng Tự động gửi Gmail + Offer Letter",
   "nodes": [
     {
       "parameters": {
@@ -12,7 +12,17 @@
       "name": "Webhook NetViet HR",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [240, 300]
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst body = item.json.body || item.json;\nconst attachments = body?.email?.attachments || [];\nconst out = { json: item.json };\nif (Array.isArray(attachments) && attachments.length > 0 && attachments[0].content_base64) {\n  const att = attachments[0];\n  out.binary = {\n    offer_letter: {\n      data: att.content_base64,\n      mimeType: att.mimeType || 'text/html',\n      fileName: att.filename || 'Thu-Moi-Nhan-Viec.html'\n    }\n  };\n}\nreturn [out];"
+      },
+      "id": "nv-prepare-attachment",
+      "name": "Chuẩn bị File đính kèm (Offer Letter)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
     },
     {
       "parameters": {
@@ -22,14 +32,21 @@
         "message": "={{ $json.body.email.html }}",
         "options": {
           "senderName": "={{ $json.body.email.sender_name || 'Phòng HCNS — NetViet Marketing Pro' }}",
-          "replyTo": "={{ $json.body.email.reply_to || '' }}"
+          "replyTo": "={{ $json.body.email.reply_to || '' }}",
+          "attachmentsUi": {
+            "attachmentsBinary": [
+              {
+                "property": "offer_letter"
+              }
+            ]
+          }
         }
       },
       "id": "nv-gmail-send",
-      "name": "Gmail — Gửi thư xác nhận Ứng viên",
+      "name": "Gmail — Gửi thư xác nhận / Offer Letter",
       "type": "n8n-nodes-base.gmail",
       "typeVersion": 2.1,
-      "position": [520, 300]
+      "position": [680, 300]
     },
     {
       "parameters": {
@@ -43,7 +60,7 @@
       "name": "Respond 200 OK",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
-      "position": [800, 300]
+      "position": [920, 300]
     }
   ],
   "connections": {
@@ -51,14 +68,25 @@
       "main": [
         [
           {
-            "node": "Gmail — Gửi thư xác nhận Ứng viên",
+            "node": "Chuẩn bị File đính kèm (Offer Letter)",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Gmail — Gửi thư xác nhận Ứng viên": {
+    "Chuẩn bị File đính kèm (Offer Letter)": {
+      "main": [
+        [
+          {
+            "node": "Gmail — Gửi thư xác nhận / Offer Letter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail — Gửi thư xác nhận / Offer Letter": {
       "main": [
         [
           {
@@ -73,8 +101,5 @@
   "active": false,
   "settings": {
     "executionOrder": "v1"
-  },
-  "meta": {
-    "templateCredsSetupCompleted": false
   }
 }
