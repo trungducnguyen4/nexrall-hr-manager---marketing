@@ -9,6 +9,8 @@ import {
   ensureRecruitmentSchema,
   slugifyJobTitle,
   generateApplicationCode,
+  generateInboundApiKey,
+  buildCandidateReplyEmail,
   getAutomationSettings,
   mapStageToEventType,
   dispatchRecruitmentEvent,
@@ -258,6 +260,138 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
       email_message: emailResult.ok
         ? `Hệ thống đã tự động gửi email xác nhận tới ${email}.`
         : `Hồ sơ ${applicationCode} đã được lưu thành công vào hệ thống tuyển dụng.`,
+    }, 201);
+  }
+
+  // ── INBOUND GMAIL CV + AI SCAN FROM N8N (Secured by X-NetViet-Inbound-Key) ──
+  if (path === '/api/integrations/n8n/candidates/inbound' && request.method === 'POST') {
+    await ensureRecruitmentSchema(env);
+    const settings = await getAutomationSettings(env);
+    const providedKey = String(
+      request.headers.get('X-NetViet-Inbound-Key') ||
+      request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') ||
+      ''
+    ).trim();
+
+    if (!settings.inbound_api_key || !providedKey || providedKey !== settings.inbound_api_key) {
+      return json({ error: 'Unauthorized: X-NetViet-Inbound-Key không hợp lệ' }, 401);
+    }
+
+    const b = await request.json().catch(() => ({}));
+    const extMsgId = String(b.external_message_id || b.message_id || '').trim();
+    if (extMsgId) {
+      const existing = await env.DB.prepare(
+        'SELECT id, application_code, name, email, position, department, stage FROM candidates WHERE external_message_id = ? LIMIT 1'
+      ).bind(extMsgId).first().catch(() => null);
+      if (existing) {
+        const replyEmail = await buildCandidateReplyEmail(env, existing);
+        return json({
+          ok: true,
+          duplicate: true,
+          id: existing.id,
+          application_code: existing.application_code || generateApplicationCode(existing.id),
+          reply_email: replyEmail,
+        });
+      }
+    }
+
+    const name = String(b.name || b.candidate_name || 'Ứng viên qua Gmail').trim();
+    const email = String(b.email || '').trim().toLowerCase();
+    const phone = String(b.phone || '').trim();
+    const position = String(b.position || 'Ứng tuyển qua Gmail').trim();
+    const department = String(b.department || 'Phòng Marketing').trim();
+    const cvUrl = String(b.cv_url || '').trim();
+    const expectedSalary = String(b.expected_salary || '').trim();
+    const experienceYears = String(b.experience_years || '').trim();
+    const notes = String(b.notes || b.raw_notes || '').trim();
+    const aiSummary = String(b.ai_summary || '').trim();
+    const aiRecommendation = String(b.ai_recommendation || '').trim();
+    const aiSkills = Array.isArray(b.ai_skills)
+      ? b.ai_skills.map(s => String(s).trim()).filter(Boolean).join(', ')
+      : String(b.ai_skills || '').trim();
+    const rawScore = b.ai_fit_score !== undefined && b.ai_fit_score !== null && b.ai_fit_score !== ''
+      ? Math.max(0, Math.min(100, Math.round(Number(b.ai_fit_score))))
+      : null;
+    const aiFitScore = Number.isFinite(rawScore) ? rawScore : null;
+    const today = new Date().toISOString().slice(0, 10);
+
+    const insertRes = await env.DB.prepare(`
+      INSERT INTO candidates (
+        user_id, name, position, department, apply_date, source, stage,
+        notes, email, phone, cv_url, expected_salary, experience_years,
+        email_status, ai_summary, ai_fit_score, ai_skills, ai_recommendation, external_message_id
+      ) VALUES (?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, ?)
+    `).bind(
+      env.USER_ID || 1,
+      name,
+      position,
+      department,
+      today,
+      String(b.source || 'Gmail (AI Scan)').trim(),
+      notes,
+      email,
+      phone,
+      cvUrl,
+      expectedSalary,
+      experienceYears,
+      aiSummary,
+      aiFitScore,
+      aiSkills,
+      aiRecommendation,
+      extMsgId
+    ).run();
+
+    const candidateId = insertRes.meta.last_row_id;
+    const applicationCode = generateApplicationCode(candidateId);
+    await env.DB.prepare('UPDATE candidates SET application_code = ? WHERE id = ?')
+      .bind(applicationCode, candidateId)
+      .run();
+
+    const candidateObj = {
+      id: candidateId,
+      application_code: applicationCode,
+      name,
+      email,
+      phone,
+      position,
+      department,
+      stage: 'received',
+      notes,
+    };
+
+    const replyEmail = await buildCandidateReplyEmail(env, candidateObj);
+
+    try {
+      await recordAuditEvent(env, {
+        actor_id: null,
+        actor_name: 'n8n Gmail AI Intake',
+        actor_role: 'system',
+        action: 'recruitment.inbound.gmail_ai',
+        module: 'recruitment',
+        entity_type: 'candidate',
+        entity_id: String(candidateId),
+        summary: `Tiếp nhận CV từ Gmail qua AI Scan: ${name} (${applicationCode}) — Fit ${aiFitScore !== null ? aiFitScore + '/100' : 'N/A'}`,
+        metadata: { email, position, aiFitScore, aiRecommendation, extMsgId },
+      });
+    } catch (_) {}
+
+    if (typeof broadcastAppEvent === 'function') {
+      const pushPromise = Promise.resolve(broadcastAppEvent(env, {
+        type: 'recruitment:updated',
+        candidate_id: candidateId,
+        application_code: applicationCode,
+        candidate_name: name,
+        position,
+      })).catch(() => {});
+      if (ctx?.waitUntil) ctx.waitUntil(pushPromise);
+    }
+
+    return json({
+      ok: true,
+      id: candidateId,
+      application_code: applicationCode,
+      ai_fit_score: aiFitScore,
+      reply_email: replyEmail,
     }, 201);
   }
 
@@ -574,8 +708,18 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
         has_resend_api_key: Boolean(settings.resend_api_key),
         resend_api_key_masked: maskSecret(settings.resend_api_key),
         resend_api_key: '',
+        inbound_api_key: settings.inbound_api_key || '',
       },
     });
+  }
+
+  if (path === '/api/recruitment/automation/rotate-inbound-key' && request.method === 'POST') {
+    if (!fullAccess) return json({ error: 'Chỉ Admin / HCNS / BGD mới có quyền tạo lại Inbound API Key' }, 403);
+    const newKey = generateInboundApiKey();
+    await env.DB.prepare("UPDATE recruitment_automation_settings SET inbound_api_key = ?, updated_by = ?, updated_at = datetime('now','localtime') WHERE id = 1")
+      .bind(newKey, me.id)
+      .run();
+    return json({ ok: true, inbound_api_key: newKey });
   }
 
   if (path === '/api/recruitment/automation' && request.method === 'PUT') {

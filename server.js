@@ -2755,8 +2755,8 @@ export async function handle(request, env, ctx) {
 
 
 
-  // ── PUBLIC RECRUITMENT PORTAL (No Auth Required) ────────────────
-  if (path === '/api/public/jobs' || path === '/api/public/apply') {
+  // ── PUBLIC RECRUITMENT PORTAL & N8N INBOUND CV (No Session Cookie) ──
+  if (path === '/api/public/jobs' || path === '/api/public/apply' || path === '/api/integrations/n8n/candidates/inbound') {
     const pubRes = await handlePublicRecruitmentRoutes(request, env, path, ctx, {
       rateLimit,
       broadcastAppEvent,

@@ -95,10 +95,19 @@ export async function ensureRecruitmentSchema(env) {
     'ALTER TABLE candidates ADD COLUMN interview_at TEXT',
     "ALTER TABLE candidates ADD COLUMN email_status TEXT DEFAULT 'pending'",
     "ALTER TABLE candidates ADD COLUMN created_at TEXT DEFAULT (datetime('now','localtime'))",
+    "ALTER TABLE candidates ADD COLUMN ai_summary TEXT DEFAULT ''",
+    'ALTER TABLE candidates ADD COLUMN ai_fit_score INTEGER DEFAULT NULL',
+    "ALTER TABLE candidates ADD COLUMN ai_skills TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN ai_recommendation TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN external_message_id TEXT DEFAULT ''",
   ];
   for (const sql of alterCols) {
     try { await env.DB.prepare(sql).run(); } catch (_) {}
   }
+
+  try {
+    await env.DB.prepare("ALTER TABLE recruitment_automation_settings ADD COLUMN inbound_api_key TEXT DEFAULT ''").run();
+  } catch (_) {}
 
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS job_openings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -186,6 +195,15 @@ export async function ensureRecruitmentSchema(env) {
     ).run();
   }
 
+  // Ensure inbound_api_key exists on settings row
+  const curKeyRow = await env.DB.prepare('SELECT inbound_api_key FROM recruitment_automation_settings WHERE id = 1').first().catch(() => null);
+  if (!curKeyRow?.inbound_api_key) {
+    const newKey = generateInboundApiKey();
+    try {
+      await env.DB.prepare('UPDATE recruitment_automation_settings SET inbound_api_key = ? WHERE id = 1').bind(newKey).run();
+    } catch (_) {}
+  }
+
   // Seed default job openings only if empty
   const jobCount = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM job_openings').first();
   if (!jobCount || Number(jobCount.cnt || 0) === 0) {
@@ -221,6 +239,36 @@ export function slugifyJobTitle(title) {
     .replace(/^-+|-+$/g, '')
     .slice(0, 64);
   return base || `job-${Date.now()}`;
+}
+
+export function generateInboundApiKey() {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return 'nv_in_' + Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function buildCandidateReplyEmail(env, candidate, eventType = 'candidate.applied') {
+  await ensureRecruitmentSchema(env);
+  const settings = await getAutomationSettings(env);
+  const companyName = await getCompanyName(env);
+  const appCode = candidate?.application_code || generateApplicationCode(candidate?.id || 0);
+  const vars = {
+    name: candidate?.name || 'Ứng viên',
+    email: candidate?.email || '',
+    phone: candidate?.phone || '',
+    position: candidate?.position || 'Vị trí ứng tuyển',
+    department: candidate?.department || 'NetViet',
+    application_code: appCode,
+    company_name: companyName,
+    sender_name: settings.sender_name || `Phòng HCNS — ${companyName}`,
+    stage_label: STAGE_LABELS[candidate?.stage] || 'Mới tiếp nhận',
+    interview_at: candidate?.interview_at || 'Sẽ thông báo cụ thể qua điện thoại/email',
+    notes: candidate?.notes || 'Không có ghi chú thêm',
+  };
+  const subject = renderEmailTemplate(settings.subject_applied || DEFAULT_SETTINGS.subject_applied, vars);
+  const text = renderEmailTemplate(settings.body_applied || DEFAULT_SETTINGS.body_applied, vars);
+  const html = buildHtmlEmail({ subject, textBody: text, companyName, applicationCode: appCode });
+  return { to: candidate?.email || '', subject, text, html, sender_name: vars.sender_name };
 }
 
 export function generateApplicationCode(candidateId) {

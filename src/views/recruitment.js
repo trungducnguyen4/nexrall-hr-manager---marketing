@@ -41,6 +41,14 @@ function emailBadgeHTML(status) {
   return '';
 }
 
+function aiFitBadgeHTML(score, recommendation) {
+  if (score === null || score === undefined || score === '') return '';
+  const n = Number(score);
+  const bg = n >= 75 ? '#ECFDF5' : n >= 50 ? '#FEF3C7' : '#F1F5F9';
+  const color = n >= 75 ? '#047857' : n >= 50 ? '#B45309' : '#475569';
+  return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:${bg};color:${color};font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;">${icon('sparkles', 'xs')} <span>AI Fit ${n}/100${recommendation ? ` · ${esc(recommendation)}` : ''}</span></span>`;
+}
+
 function publicApplyUrl(slug = '') {
   const base = `${location.origin}${location.pathname}`;
   return slug ? `${base}#/apply/${encodeURIComponent(slug)}` : `${base}#/apply`;
@@ -218,6 +226,7 @@ export async function renderRecruitment(el, me) {
                   ${c.application_code ? `<span style="padding:2px 8px;border-radius:6px;background:#FFF3F0;color:#EE4D2D;font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums;">${esc(c.application_code)}</span>` : ''}
                   <span style="padding:3px 10px;border-radius:999px;background:${st.bg};color:${st.color};font-size:11.5px;font-weight:700;">${esc(st.label)}</span>
                   ${emailBadgeHTML(c.email_status)}
+                  ${aiFitBadgeHTML(c.ai_fit_score, c.ai_recommendation)}
                 </div>
                 <div style="font-size:13.5px;font-weight:600;color:#334155;margin-bottom:4px;">
                   ${esc(c.position || 'Chưa rõ vị trí')} ${c.department ? `· <span style="color:#64748B;font-weight:500;">${esc(c.department)}</span>` : ''}
@@ -230,6 +239,13 @@ export async function renderRecruitment(el, me) {
                   ${c.apply_date ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('calendarDays', 'xs')} ${fmtDate(c.apply_date)}</span>` : ''}
                   ${c.source ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('globe', 'xs')} ${esc(c.source)}</span>` : ''}
                 </div>
+                ${c.ai_summary ? `
+                  <div style="margin-top:8px;padding:10px 12px;border-radius:10px;background:#FFF8F6;border:1px solid #FED7CC;font-size:12.5px;color:#334155;">
+                    <div style="display:flex;align-items:center;gap:6px;font-weight:700;color:#C8361A;margin-bottom:4px;">${icon('brain', 'xs')} <span>Tóm tắt CV bằng AI</span></div>
+                    <div style="white-space:pre-line;line-height:1.55;">${esc(c.ai_summary)}</div>
+                    ${c.ai_skills ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">${String(c.ai_skills).split(',').map(s => s.trim()).filter(Boolean).slice(0, 8).map(sk => `<span style="padding:2px 8px;border-radius:6px;background:#FFFFFF;border:1px solid #FDBA9A;color:#9A3412;font-size:11px;font-weight:600;">${esc(sk)}</span>`).join('')}</div>` : ''}
+                  </div>
+                ` : ''}
                 ${c.notes ? `<div style="margin-top:6px;font-size:12.5px;color:#475569;background:#F8FAFC;padding:8px 10px;border-radius:8px;">${esc(c.notes)}</div>` : ''}
               </div>
 
@@ -454,8 +470,24 @@ export async function renderRecruitment(el, me) {
             </div>
           </form>
 
-          <!-- Right column: Test Email + Delivery Logs -->
+          <!-- Right column: Inbound Gmail AI + Test Email + Delivery Logs -->
           <div style="display:flex;flex-direction:column;gap:16px;">
+            <div class="card" style="padding:18px;border-left:4px solid #EE4D2D;">
+              <div style="display:flex;align-items:center;gap:6px;font-size:15px;font-weight:700;margin-bottom:4px;">${icon('brain', 'sm')} <span>Nhận CV từ Gmail + AI Scan (Inbound API)</span></div>
+              <div style="font-size:12.5px;color:#64748B;margin-bottom:10px;">Import <code>integrations/n8n/recruitment-gmail-inbound-ai.json</code> vào n8n rồi dán URL &amp; Key này vào node HTTP Request:</div>
+              <div style="font-size:12px;font-weight:600;color:#334155;margin-bottom:4px;">Inbound Endpoint URL (POST)</div>
+              <div style="display:flex;gap:6px;margin-bottom:10px;">
+                <input class="input" type="text" readonly value="${esc(location.origin + '/api/integrations/n8n/candidates/inbound')}" style="flex:1;font-size:12px;background:#F8FAFC;"/>
+                <button type="button" id="btn-copy-inbound-url" class="btn-secondary btn-sm" style="display:inline-flex;align-items:center;gap:4px;">${icon('copy', 'xs')} <span>Copy</span></button>
+              </div>
+              <div style="font-size:12px;font-weight:600;color:#334155;margin-bottom:4px;">Header <code>X-NetViet-Inbound-Key</code></div>
+              <div style="display:flex;gap:6px;">
+                <input id="inbound-api-key-val" class="input" type="text" readonly value="${esc(settings.inbound_api_key || '')}" style="flex:1;font-size:12px;background:#F8FAFC;font-family:monospace;"/>
+                <button type="button" id="btn-copy-inbound-key" class="btn-secondary btn-sm" style="display:inline-flex;align-items:center;gap:4px;">${icon('copy', 'xs')} <span>Copy</span></button>
+                <button type="button" id="btn-rotate-inbound-key" class="btn-secondary btn-sm" style="display:inline-flex;align-items:center;gap:4px;" title="Tạo lại API Key">${icon('refreshCw', 'xs')}</button>
+              </div>
+            </div>
+
             <div class="card" style="padding:18px;">
               <div style="font-size:15px;font-weight:700;margin-bottom:4px;">Kiểm thử kết nối gửi Gmail</div>
               <div style="font-size:12.5px;color:#64748B;margin-bottom:12px;">Bắn ngay 1 sự kiện <code>candidate.applied</code> mẫu sang n8n / Apps Script để xác nhận Gmail gửi thành công.</div>
@@ -497,6 +529,24 @@ export async function renderRecruitment(el, me) {
       const providerSel = document.getElementById('auto-provider');
       providerSel?.addEventListener('change', () => {
         document.getElementById('auto-resend-wrap').style.display = providerSel.value === 'resend' ? 'block' : 'none';
+      });
+
+      document.getElementById('btn-copy-inbound-url')?.addEventListener('click', () => {
+        copyText(`${location.origin}/api/integrations/n8n/candidates/inbound`, 'Đã sao chép Inbound Endpoint URL!');
+      });
+      document.getElementById('btn-copy-inbound-key')?.addEventListener('click', () => {
+        copyText(document.getElementById('inbound-api-key-val')?.value || '', 'Đã sao chép X-NetViet-Inbound-Key!');
+      });
+      document.getElementById('btn-rotate-inbound-key')?.addEventListener('click', async () => {
+        if (!confirm('Tạo lại Inbound API Key sẽ vô hiệu hóa key cũ đang dùng trên n8n. Tiếp tục?')) return;
+        try {
+          const r = await api.rotateRecruitmentInboundKey();
+          const input = document.getElementById('inbound-api-key-val');
+          if (input && r.inbound_api_key) input.value = r.inbound_api_key;
+          toast('Đã tạo lại X-NetViet-Inbound-Key mới!', 'success');
+        } catch (err) {
+          toast(err.message || 'Lỗi tạo lại key', 'error');
+        }
       });
 
       document.getElementById('auto-settings-form')?.addEventListener('submit', async (e) => {

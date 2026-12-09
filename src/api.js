@@ -555,6 +555,7 @@ export const api = {
   deleteRecruitmentJob: (id) => req('DELETE', `/api/recruitment/jobs/${id}`).then(r => { inv('/api/recruitment/jobs'); return r; }),
   getRecruitmentAutomation: () => req('GET', '/api/recruitment/automation'),
   updateRecruitmentAutomation: (d) => req('PUT', '/api/recruitment/automation', d).then(r => { inv('/api/recruitment/automation'); return r; }),
+  rotateRecruitmentInboundKey: () => req('POST', '/api/recruitment/automation/rotate-inbound-key', {}).then(r => { inv('/api/recruitment/automation'); return r; }),
   testRecruitmentAutomation: (d) => req('POST', '/api/recruitment/automation/test', d).then(r => { inv('/api/recruitment/logs'); return r; }),
   getRecruitmentLogs: (limit = 50) => req('GET', `/api/recruitment/logs?limit=${limit}`),
 
