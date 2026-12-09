@@ -85,7 +85,7 @@ export function resetRecruitmentSchemaCache() {
 export async function ensureRecruitmentSchema(env) {
   if (_recruitmentSchemaReady || !env?.DB) return;
 
-  // Ensure extra columns on candidates table
+  // Ensure extra columns on candidates table (use prepare().run() because D1 exec() splits by newline)
   const alterCols = [
     'ALTER TABLE candidates ADD COLUMN application_code TEXT',
     'ALTER TABLE candidates ADD COLUMN cv_url TEXT',
@@ -97,10 +97,10 @@ export async function ensureRecruitmentSchema(env) {
     "ALTER TABLE candidates ADD COLUMN created_at TEXT DEFAULT (datetime('now','localtime'))",
   ];
   for (const sql of alterCols) {
-    try { await env.DB.exec(sql); } catch (_) {}
+    try { await env.DB.prepare(sql).run(); } catch (_) {}
   }
 
-  await env.DB.exec(`CREATE TABLE IF NOT EXISTS job_openings (
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS job_openings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     slug TEXT NOT NULL UNIQUE,
     title TEXT NOT NULL,
@@ -114,9 +114,9 @@ export async function ensureRecruitmentSchema(env) {
     created_by INTEGER,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
-  )`);
+  )`).run();
 
-  await env.DB.exec(`CREATE TABLE IF NOT EXISTS recruitment_automation_settings (
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS recruitment_automation_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     provider TEXT NOT NULL DEFAULT 'n8n_webhook',
     webhook_url TEXT DEFAULT '',
@@ -137,9 +137,9 @@ export async function ensureRecruitmentSchema(env) {
     body_rejected TEXT NOT NULL DEFAULT '',
     updated_by INTEGER,
     updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
-  )`);
+  )`).run();
 
-  await env.DB.exec(`CREATE TABLE IF NOT EXISTS recruitment_delivery_logs (
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS recruitment_delivery_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     candidate_id INTEGER,
     application_code TEXT DEFAULT '',
@@ -153,7 +153,7 @@ export async function ensureRecruitmentSchema(env) {
     error_message TEXT DEFAULT '',
     triggered_by INTEGER,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
-  )`);
+  )`).run();
 
   // Seed default automation settings row if missing
   const existingSettings = await env.DB.prepare('SELECT id FROM recruitment_automation_settings WHERE id = 1').first();

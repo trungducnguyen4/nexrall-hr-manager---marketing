@@ -76,12 +76,11 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
   if (path === '/api/public/apply' && request.method === 'POST') {
     await ensureRecruitmentSchema(env);
 
-    // Rate-limit by IP to prevent bot floods
+    // Rate-limit by IP to prevent bot floods (server.js rateLimit returns retryAfterSeconds or null)
     if (typeof rateLimit === 'function') {
-      const ip = request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'public-apply';
-      const rl = await rateLimit(env, `public_apply:${ip}`, 10, 600);
-      if (rl && rl.allowed === false) {
-        return json({ error: 'Bạn đã gửi quá nhiều hồ sơ trong thời gian ngắn. Vui lòng thử lại sau ít phút.' }, 429);
+      const retryAfter = rateLimit(request, 'public_apply', 10, 10 * 60 * 1000);
+      if (retryAfter) {
+        return json({ error: `Bạn đã gửi quá nhiều hồ sơ trong thời gian ngắn. Vui lòng thử lại sau ${retryAfter} giây.` }, 429);
       }
     }
 

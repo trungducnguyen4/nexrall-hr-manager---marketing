@@ -126,10 +126,12 @@ export async function renderRecruitment(el, me) {
         ${STAGES.map(s => `<span class="filter-chip" data-stage="${s.key}" style="--chip-color:${s.color}">${s.label}</span>`).join('')}
       </div>
 
-      <div class="search-bar">
-        <span class="search-icon">${icon('search', 'sm')}</span>
-        <input type="text" id="recruit-search" placeholder="Tìm tên, mã APP, email, SĐT, vị trí..."/>
-        ${canManageAll ? `<select id="recruit-dept-filter" style="max-width:220px;"><option value="">Tất cả phòng ban</option>${DEPT_LIST.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select>` : ''}
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px;">
+        <div class="search-bar" style="flex:1;min-width:240px;margin-bottom:0;">
+          <span class="search-icon">${icon('search', 'sm')}</span>
+          <input type="text" id="recruit-search" placeholder="Tìm tên, mã APP, email, SĐT, vị trí..."/>
+        </div>
+        ${canManageAll ? `<select id="recruit-dept-filter" class="input" style="max-width:230px;min-width:180px;"><option value="">Tất cả phòng ban</option>${DEPT_LIST.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select>` : ''}
       </div>
 
       <div id="recruit-list">${loadingHTML()}</div>
@@ -205,7 +207,7 @@ export async function renderRecruitment(el, me) {
         return;
       }
 
-      listEl.innerHTML = `<div style="display:grid;gap:12px;">` + pageData.items.map(c => {
+      listEl.innerHTML = `<div style="display:grid;gap:12px;">` + (pageData.rows || []).map(c => {
         const st = stageInfo(c.stage);
         return `
           <div class="card" style="padding:16px;border-left:4px solid ${st.color};">
