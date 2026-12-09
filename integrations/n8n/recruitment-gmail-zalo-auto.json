@@ -1,0 +1,126 @@
+{
+  "name": "NetViet HR — Tuyển dụng Tự động gửi Gmail + Kết bạn Zalo HR",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "netviet-recruitment-all",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "nv-webhook",
+      "name": "Webhook NetViet HR",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 320]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.body.email.to }}",
+        "subject": "={{ $json.body.email.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.body.email.html }}",
+        "options": {
+          "senderName": "={{ $json.body.email.sender_name || 'Phòng HCNS — NetViet Marketing Pro' }}",
+          "replyTo": "={{ $json.body.email.reply_to || '' }}"
+        }
+      },
+      "id": "nv-gmail",
+      "name": "Nhánh 1: Gmail Xác nhận Ứng viên",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [520, 200]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"ok\": true, \"event\": $('Webhook NetViet HR').item.json.body.event, \"application_code\": $('Webhook NetViet HR').item.json.body.candidate.application_code } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "nv-respond",
+      "name": "Respond 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [800, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $input.first().json.body?.candidate || {};\nlet rawPhone = String(c.phone || '').replace(/[^0-9+]/g, '');\nif (rawPhone.startsWith('+84')) rawPhone = '0' + rawPhone.slice(3);\nelse if (rawPhone.startsWith('84') && rawPhone.length >= 11) rawPhone = '0' + rawPhone.slice(2);\n\nconst name = c.name || 'bạn';\nconst pos = c.position || 'vị trí ứng tuyển';\nconst code = c.application_code || '';\n\n// Giới hạn lời mời kết bạn Zalo <= 150 ký tự\nconst friendGreeting = `Chào ${name}, mình là HCNS NetViet. Đã nhận hồ sơ ${code} (${pos}). Kết bạn để tiện trao đổi lịch PV nhé!`.slice(0, 150);\n\nreturn [{\n  json: {\n    phone: rawPhone,\n    name,\n    position: pos,\n    application_code: code,\n    friend_greeting: friendGreeting,\n    delay_seconds: Math.floor(Math.random() * 16) + 15\n  }\n}];"
+      },
+      "id": "nv-prep-zalo",
+      "name": "Nhánh 2: Chuẩn hóa SĐT & Lời chào Zalo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [520, 440]
+    },
+    {
+      "parameters": {
+        "amount": "={{ $json.delay_seconds || 20 }}",
+        "unit": "seconds"
+      },
+      "id": "nv-wait-zalo",
+      "name": "Chờ ngẫu nhiên 15–30s (Tránh checkpoint)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [780, 440]
+    },
+    {
+      "parameters": {
+        "content": "## Bước nối Zalo cá nhân HR (Sau khi cài Community Node)\n1. Trong n8n vào **Settings → Community Nodes → Install** → nhập `n8n-nodes-zalo` (hoặc `n8n-nodes-zca`).\n2. Kéo node **Zalo → Find User by Phone** nối sau node **Chờ ngẫu nhiên 15–30s**, truyền `{{ $json.phone }}`.\n3. Nối tiếp node **Zalo → Send Friend Request**, truyền `userId` từ bước trên và lời chào `{{ $('Nhánh 2: Chuẩn hóa SĐT & Lời chào Zalo').item.json.friend_greeting }}`.\n4. Quét mã QR bằng **nick Zalo phụ của phòng HCNS** là chạy tự động!",
+        "height": 230,
+        "width": 420
+      },
+      "id": "nv-zalo-note",
+      "name": "Hướng dẫn nối Node Zalo",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1020, 360]
+    }
+  ],
+  "connections": {
+    "Webhook NetViet HR": {
+      "main": [
+        [
+          {
+            "node": "Nhánh 1: Gmail Xác nhận Ứng viên",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Nhánh 2: Chuẩn hóa SĐT & Lời chào Zalo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nhánh 1: Gmail Xác nhận Ứng viên": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nhánh 2: Chuẩn hóa SĐT & Lời chào Zalo": {
+      "main": [
+        [
+          {
+            "node": "Chờ ngẫu nhiên 15–30s (Tránh checkpoint)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
