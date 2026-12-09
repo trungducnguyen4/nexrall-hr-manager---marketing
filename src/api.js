@@ -523,7 +523,24 @@ export const api = {
   getLeaveDocuments: (leaveId) => req('GET', `/api/leave/${leaveId}/documents`),
   getLeaveDocumentBlob: (leaveId, documentId, disposition = 'inline') => fetchBlob(`/api/leave/${leaveId}/documents/${documentId}?disposition=${encodeURIComponent(disposition)}`),
 
-  // Candidates / Recruitment
+  // Candidates / Recruitment & Gmail Automation
+  getPublicJobs: async () => {
+    const res = await fetch('/api/public/jobs', { cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Không thể tải danh sách vị trí tuyển dụng');
+    return data;
+  },
+  submitPublicApplication: async (payload) => {
+    const isFormData = typeof FormData !== 'undefined' && payload instanceof FormData;
+    const res = await fetch('/api/public/apply', {
+      method: 'POST',
+      headers: isFormData ? undefined : { 'Content-Type': 'application/json' },
+      body: isFormData ? payload : JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Không thể nộp hồ sơ ứng tuyển');
+    return data;
+  },
   getCandidates: (params = {}) => {
     const q = new URLSearchParams(params).toString();
     return req('GET', '/api/candidates' + (q ? '?' + q : ''));
@@ -531,6 +548,15 @@ export const api = {
   createCandidate: (d) => req('POST', '/api/candidates', d).then(r => { inv('/api/candidates'); return r; }),
   updateCandidate: (id, d) => req('PUT', `/api/candidates/${id}`, d).then(r => { inv('/api/candidates'); return r; }),
   deleteCandidate: (id) => req('DELETE', `/api/candidates/${id}`).then(r => { inv('/api/candidates'); return r; }),
+  resendCandidateEmail: (id, d = {}) => req('POST', `/api/candidates/${id}/resend-email`, d).then(r => { inv('/api/candidates', '/api/recruitment/logs'); return r; }),
+  getRecruitmentJobs: () => req('GET', '/api/recruitment/jobs'),
+  createRecruitmentJob: (d) => req('POST', '/api/recruitment/jobs', d).then(r => { inv('/api/recruitment/jobs'); return r; }),
+  updateRecruitmentJob: (id, d) => req('PUT', `/api/recruitment/jobs/${id}`, d).then(r => { inv('/api/recruitment/jobs'); return r; }),
+  deleteRecruitmentJob: (id) => req('DELETE', `/api/recruitment/jobs/${id}`).then(r => { inv('/api/recruitment/jobs'); return r; }),
+  getRecruitmentAutomation: () => req('GET', '/api/recruitment/automation'),
+  updateRecruitmentAutomation: (d) => req('PUT', '/api/recruitment/automation', d).then(r => { inv('/api/recruitment/automation'); return r; }),
+  testRecruitmentAutomation: (d) => req('POST', '/api/recruitment/automation/test', d).then(r => { inv('/api/recruitment/logs'); return r; }),
+  getRecruitmentLogs: (limit = 50) => req('GET', `/api/recruitment/logs?limit=${limit}`),
 
   // Payroll
   getPayroll: (params = {}) => {

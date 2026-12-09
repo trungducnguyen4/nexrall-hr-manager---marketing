@@ -1,273 +1,729 @@
-import { api } from '../api.js';
+// ════════════════════════════════════════════════════════════════════════════
+//  Internal Recruitment Module (#/recruitment) — ATS + Public Jobs + Gmail/n8n
+// ════════════════════════════════════════════════════════════════════════════
+import { api } from '../api.js?v=20261209-recruitment-v1';
 import { EventBus } from '../event-bus.js';
-import { esc, toast, openModal, closeModal, loadingHTML, emptyHTML, DEPARTMENTS, noop, safeCb, filterBySearch, filterByDepartment, paginateRows, paginationHTML, bindPagination, isHcnsDepartment, sortVietnameseNames, compareVietnameseNames, fmtDate, fmtDateInput, parseDateInput } from '../utils.js';
+import {
+  esc, toast, openModal, closeModal, loadingHTML, emptyHTML,
+  DEPARTMENTS, filterBySearch, filterByDepartment, paginateRows,
+  paginationHTML, bindPagination, canManageAllRecruitment,
+  sortVietnameseNames, fmtDate,
+} from '../utils.js?v=20261209-recruitment-v1';
 import { icon } from '../icons.js';
 
 const STAGES = [
-  { key: 'received',    label: 'Mới tiếp nhận', color: '#64748B', bg: '#F1F5F9' },
-  { key: 'screening',   label: 'Sàng lọc',       color: '#3B82F6', bg: '#DBEAFE' },
-  { key: 'interview1',  label: 'PV vòng 1',       color: '#F59E0B', bg: '#FEF3C7' },
-  { key: 'interview2',  label: 'PV vòng 2',       color: '#F97316', bg: '#FFEDD5' },
-  { key: 'offer',       label: 'Đề xuất',         color: '#8B5CF6', bg: '#EDE9FE' },
-  { key: 'hired',       label: 'Tuyển dụng ✓',    color: '#10B981', bg: '#D1FAE5' },
-  { key: 'rejected',    label: 'Từ chối',         color: '#EF4444', bg: '#FEE2E2' },
+  { key: 'received',   label: 'Mới tiếp nhận', color: '#64748B', bg: '#F1F5F9' },
+  { key: 'screening',  label: 'Sàng lọc',       color: '#3B82F6', bg: '#DBEAFE' },
+  { key: 'interview1', label: 'PV vòng 1',      color: '#F59E0B', bg: '#FEF3C7' },
+  { key: 'interview2', label: 'PV vòng 2',      color: '#F97316', bg: '#FFEDD5' },
+  { key: 'offer',      label: 'Đề xuất (Offer)',color: '#8B5CF6', bg: '#EDE9FE' },
+  { key: 'hired',      label: 'Đã tuyển ✓',     color: '#10B981', bg: '#D1FAE5' },
+  { key: 'rejected',   label: 'Từ chối',        color: '#EF4444', bg: '#FEE2E2' },
 ];
 
-function stageInfo(key) {
-  return STAGES.find(s => s.key === key) || { label: key, color: '#64748B', bg: '#F1F5F9' };
-}
-
-const SOURCES = ['LinkedIn','Facebook','Giới thiệu','Website','TopCV','VietnamWorks','Khác'];
+const SOURCES = ['Trang tuyển dụng NetViet', 'LinkedIn', 'Facebook', 'Giới thiệu', 'Website', 'TopCV', 'VietnamWorks', 'Khác'];
 const DEPT_LIST = DEPARTMENTS;
 
-export async function renderRecruitment(el, me) {
-  const isAdmin = me.role === 'admin' || me.role === 'manager' || isHcnsDepartment(me.department);
+function stageInfo(key) {
+  return STAGES.find(s => s.key === key) || { label: key || 'Mới tiếp nhận', color: '#64748B', bg: '#F1F5F9' };
+}
 
-  el.innerHTML = `
-    <div class="page-header">
-      <div class="page-header-left">
-        <div class="page-title">${icon('userPlus', 'lg')} <span>Tuyển dụng</span></div>
-        <div class="page-sub">Quản lý ứng viên theo từng giai đoạn</div>
-      </div>
-      ${isAdmin ? `<button id="btn-new-cand" class="btn-primary btn-sm">${icon('plus', 'xs')} <span>Thêm ứng viên</span></button>` : ''}
-    </div>
-
-    <!-- Stats -->
-    <div id="recruit-stats" style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:18px;">${loadingHTML()}</div>
-
-    <!-- Filter -->
-    <div class="filter-bar" id="recruit-filter">
-      <span class="filter-chip active" data-stage="">Tất cả</span>
-      ${STAGES.map(s => `<span class="filter-chip" data-stage="${s.key}" style="--chip-color:${s.color}">${s.label}</span>`).join('')}
-    </div>
-
-    <div class="search-bar">
-      <span class="search-icon">${icon('search', 'sm')}</span>
-      <input type="text" id="recruit-search" placeholder="Tìm tên, vị trí ứng tuyển..."/>
-      <select id="recruit-dept-filter" style="max-width:220px;"><option value="">Tất cả phòng ban</option>${DEPT_LIST.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select>
-    </div>
-
-    <div id="recruit-list">${loadingHTML()}</div>
-  `;
-
-  if (isAdmin) {
-    document.getElementById('btn-new-cand').addEventListener('click', () => openCandidateForm(null, loadCandidates));
+function emailBadgeHTML(status) {
+  if (status === 'sent') {
+    return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#ECFDF5;color:#047857;font-size:11px;font-weight:700;">${icon('mail', 'xs')} <span>Đã gửi Gmail</span></span>`;
   }
+  if (status === 'failed') {
+    return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#FEF2F2;color:#B91C1C;font-size:11px;font-weight:700;">${icon('triangleAlert', 'xs')} <span>Lỗi gửi mail</span></span>`;
+  }
+  if (status === 'skipped') {
+    return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#F1F5F9;color:#64748B;font-size:11px;font-weight:600;">${icon('clock', 'xs')} <span>Chưa bật auto-mail</span></span>`;
+  }
+  return '';
+}
 
+function publicApplyUrl(slug = '') {
+  const base = `${location.origin}${location.pathname}`;
+  return slug ? `${base}#/apply/${encodeURIComponent(slug)}` : `${base}#/apply`;
+}
+
+async function copyText(text, label = 'Đã sao chép liên kết') {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(label, 'success');
+  } catch (_) {
+    toast(text, 'info');
+  }
+}
+
+export async function renderRecruitment(el, me) {
+  const canManageAll = canManageAllRecruitment(me);
+  let activeTab = 'candidates';
   let allCandidates = [];
   let currentPage = 1;
 
-  document.getElementById('recruit-filter').addEventListener('click', (e) => {
-    const chip = e.target.closest('.filter-chip');
-    if (!chip) return;
-    document.querySelectorAll('#recruit-filter .filter-chip').forEach(c => c.classList.remove('active'));
-    chip.classList.add('active');
-    currentPage = 1;
-    loadCandidates();
+  el.innerHTML = `
+    <div class="page-header" style="flex-wrap:wrap;gap:12px;">
+      <div class="page-header-left">
+        <div class="page-title">${icon('userPlus', 'lg')} <span>Tuyển dụng &amp; Tự động hóa Gmail</span></div>
+        <div class="page-sub">${canManageAll ? 'Quản lý tin tuyển dụng công khai, hồ sơ ứng viên và tự động gửi Gmail qua n8n / Apps Script' : `Phạm vi quản lý: Phòng ${esc(me.department || '—')}`}</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <button id="btn-copy-apply-link" class="btn-secondary btn-sm" type="button" style="display:inline-flex;align-items:center;gap:6px;">${icon('link', 'xs')} <span>Copy link ứng tuyển</span></button>
+        <a href="#/apply" target="_blank" rel="noopener" class="btn-secondary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;">${icon('externalLink', 'xs')} <span>Xem trang nộp đơn</span></a>
+        <button id="btn-new-cand" class="btn-primary btn-sm" type="button">${icon('plus', 'xs')} <span>Thêm ứng viên</span></button>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <div id="recruit-tabs" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px;border-bottom:1px solid var(--border,#e2e8f0);padding-bottom:10px;">
+      <button type="button" class="filter-chip active" data-tab="candidates" style="display:inline-flex;align-items:center;gap:6px;">${icon('clipboardList', 'xs')} <span>Hồ sơ ứng viên</span></button>
+      <button type="button" class="filter-chip" data-tab="jobs" style="display:inline-flex;align-items:center;gap:6px;">${icon('briefcaseBusiness', 'xs')} <span>Vị trí đang tuyển</span></button>
+      ${canManageAll ? `<button type="button" class="filter-chip" data-tab="automation" style="display:inline-flex;align-items:center;gap:6px;">${icon('zap', 'xs')} <span>Tự động hóa Gmail &amp; n8n</span></button>` : ''}
+    </div>
+
+    <div id="recruit-tab-body">${loadingHTML()}</div>
+  `;
+
+  document.getElementById('btn-copy-apply-link')?.addEventListener('click', () => {
+    copyText(publicApplyUrl(), 'Đã sao chép link trang ứng tuyển công khai!');
   });
 
-  document.getElementById('recruit-search').addEventListener('input', () => { currentPage = 1; loadCandidates(); });
-  document.getElementById('recruit-dept-filter')?.addEventListener('change', () => { currentPage = 1; loadCandidates(); });
+  document.getElementById('btn-new-cand')?.addEventListener('click', () => {
+    openCandidateForm(null, me, canManageAll, () => {
+      allCandidates = [];
+      if (activeTab === 'candidates') renderCandidatesTab();
+    });
+  });
 
+  document.getElementById('recruit-tabs')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-tab]');
+    if (!btn) return;
+    const nextTab = btn.dataset.tab;
+    if (nextTab === activeTab) return;
+    activeTab = nextTab;
+    document.querySelectorAll('#recruit-tabs [data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === activeTab));
+    renderActiveTab();
+  });
 
-  async function loadCandidates() {
+  async function renderActiveTab() {
+    if (activeTab === 'candidates') await renderCandidatesTab();
+    else if (activeTab === 'jobs') await renderJobsTab();
+    else if (activeTab === 'automation' && canManageAll) await renderAutomationTab();
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  //  TAB 1: CANDIDATES PIPELINE
+  // ════════════════════════════════════════════════════════════════════════
+  async function renderCandidatesTab() {
+    const bodyEl = document.getElementById('recruit-tab-body');
+    if (!bodyEl) return;
+
+    bodyEl.innerHTML = `
+      <div id="recruit-stats" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px;">${loadingHTML()}</div>
+
+      <div class="filter-bar" id="recruit-filter">
+        <span class="filter-chip active" data-stage="">Tất cả</span>
+        ${STAGES.map(s => `<span class="filter-chip" data-stage="${s.key}" style="--chip-color:${s.color}">${s.label}</span>`).join('')}
+      </div>
+
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px;">
+        <div class="search-bar" style="flex:1;min-width:240px;margin-bottom:0;">
+          <span class="search-icon">${icon('search', 'sm')}</span>
+          <input type="text" id="recruit-search" placeholder="Tìm tên, mã APP, email, SĐT, vị trí..."/>
+        </div>
+        ${canManageAll ? `<select id="recruit-dept-filter" class="input" style="max-width:230px;min-width:180px;"><option value="">Tất cả phòng ban</option>${DEPT_LIST.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select>` : ''}
+      </div>
+
+      <div id="recruit-list">${loadingHTML()}</div>
+    `;
+
+    document.getElementById('recruit-filter').addEventListener('click', (e) => {
+      const chip = e.target.closest('.filter-chip');
+      if (!chip) return;
+      document.querySelectorAll('#recruit-filter .filter-chip').forEach(c => c.classList.remove('active'));
+      chip.classList.add('active');
+      currentPage = 1;
+      loadCandidates(false);
+    });
+    document.getElementById('recruit-search').addEventListener('input', () => { currentPage = 1; loadCandidates(false); });
+    document.getElementById('recruit-dept-filter')?.addEventListener('change', () => { currentPage = 1; loadCandidates(false); });
+
+    await loadCandidates(true);
+  }
+
+  async function loadCandidates(forceFetch = true) {
     const listEl = document.getElementById('recruit-list');
     if (!listEl) return;
 
     try {
-      if (!allCandidates.length) {
+      if (forceFetch || !allCandidates.length) {
         listEl.innerHTML = loadingHTML();
         const res = await api.getCandidates();
         allCandidates = res.candidates || [];
 
-        // Update stats
         const statsEl = document.getElementById('recruit-stats');
         if (statsEl) {
-          const total     = allCandidates.length;
-          const active    = allCandidates.filter(c => !['hired','rejected'].includes(c.stage)).length;
-          const hired     = allCandidates.filter(c => c.stage === 'hired').length;
+          const total = allCandidates.length;
+          const newCount = allCandidates.filter(c => c.stage === 'received').length;
+          const active = allCandidates.filter(c => !['hired', 'rejected'].includes(c.stage)).length;
+          const hired = allCandidates.filter(c => c.stage === 'hired').length;
+          const sentEmails = allCandidates.filter(c => c.email_status === 'sent').length;
           statsEl.innerHTML = `
-            <div class="stat-card" style="--stat-color:#6366F1;--stat-bg:#EEF2FF;padding:14px;">
-              <div class="stat-icon-wrap" style="width:36px;height:36px;margin-bottom:8px;">${icon('target', 'sm')}</div>
-              <div class="stat-val" style="font-size:22px;">${total}</div>
-              <div class="stat-label">Tổng ứng viên</div>
+            <div class="stat-card" style="--stat-color:#EE4D2D;--stat-bg:#FFF3F0;padding:14px;">
+              <div class="stat-val" style="font-size:22px;font-variant-numeric:tabular-nums;">${total}</div>
+              <div class="stat-label">Tổng hồ sơ (${newCount} mới)</div>
             </div>
             <div class="stat-card" style="--stat-color:#F59E0B;--stat-bg:#FEF3C7;padding:14px;">
-              <div class="stat-icon-wrap" style="width:36px;height:36px;margin-bottom:8px;">${icon('refreshCw', 'sm')}</div>
-              <div class="stat-val" style="font-size:22px;">${active}</div>
+              <div class="stat-val" style="font-size:22px;font-variant-numeric:tabular-nums;">${active}</div>
               <div class="stat-label">Đang xử lý</div>
             </div>
             <div class="stat-card" style="--stat-color:#10B981;--stat-bg:#D1FAE5;padding:14px;">
-              <div class="stat-icon-wrap" style="width:36px;height:36px;margin-bottom:8px;">${icon('circleCheck', 'sm')}</div>
-              <div class="stat-val" style="font-size:22px;">${hired}</div>
+              <div class="stat-val" style="font-size:22px;font-variant-numeric:tabular-nums;">${hired}</div>
               <div class="stat-label">Đã tuyển</div>
+            </div>
+            <div class="stat-card" style="--stat-color:#2563EB;--stat-bg:#DBEAFE;padding:14px;">
+              <div class="stat-val" style="font-size:22px;font-variant-numeric:tabular-nums;">${sentEmails}</div>
+              <div class="stat-label">Gmail đã gửi tự động</div>
             </div>
           `;
         }
       }
 
-      const stageFilter  = document.querySelector('#recruit-filter .filter-chip.active')?.dataset.stage || '';
+      const stageFilter = document.querySelector('#recruit-filter .filter-chip.active')?.dataset.stage || '';
       const searchFilter = (document.getElementById('recruit-search')?.value || '').toLowerCase();
+      const deptFilter = document.getElementById('recruit-dept-filter')?.value || '';
 
       let filtered = allCandidates;
       if (stageFilter) filtered = filtered.filter(c => c.stage === stageFilter);
-      filtered = filterBySearch(filtered, searchFilter, ['name', 'position', 'email', 'phone']);
-      filtered = filterByDepartment(filtered, document.getElementById('recruit-dept-filter')?.value || '', ['department']);
+      filtered = filterBySearch(filtered, searchFilter, ['name', 'application_code', 'position', 'email', 'phone']);
+      if (deptFilter) filtered = filterByDepartment(filtered, deptFilter, ['department']);
       filtered = sortVietnameseNames(filtered, 'name');
+
       const pageData = paginateRows(filtered, currentPage);
       currentPage = pageData.page;
+
       if (!filtered.length) {
-        listEl.innerHTML = emptyHTML('target', 'Không có ứng viên nào', 'Hãy thêm ứng viên mới');
+        listEl.innerHTML = emptyHTML('target', 'Chưa có hồ sơ ứng viên nào', 'Chia sẻ link trang ứng tuyển công khai (#/apply) hoặc bấm "Thêm ứng viên" để bắt đầu.');
         return;
       }
 
-      listEl.innerHTML = pageData.rows.map(c => {
-        const stage = stageInfo(c.stage);
+      listEl.innerHTML = `<div style="display:grid;gap:12px;">` + (pageData.rows || []).map(c => {
+        const st = stageInfo(c.stage);
         return `
-          <div class="list-item" data-cid="${c.id}">
-            <div style="width:44px;height:44px;border-radius:12px;background:${stage.bg};color:${stage.color};display:flex;align-items:center;justify-content:center;flex-shrink:0;">${icon('user', 'md')}</div>
-            <div class="list-item-content">
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <span class="list-item-title">${esc(c.name)}</span>
-                <span class="badge" style="background:${stage.bg};color:${stage.color};font-size:10px;">${stage.label}</span>
+          <div class="card" style="padding:16px;border-left:4px solid ${st.color};">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+              <div style="min-width:0;flex:1;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                  <span style="font-size:15px;font-weight:700;color:var(--text,#0F172A);">${esc(c.name)}</span>
+                  ${c.application_code ? `<span style="padding:2px 8px;border-radius:6px;background:#FFF3F0;color:#EE4D2D;font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums;">${esc(c.application_code)}</span>` : ''}
+                  <span style="padding:3px 10px;border-radius:999px;background:${st.bg};color:${st.color};font-size:11.5px;font-weight:700;">${esc(st.label)}</span>
+                  ${emailBadgeHTML(c.email_status)}
+                </div>
+                <div style="font-size:13.5px;font-weight:600;color:#334155;margin-bottom:4px;">
+                  ${esc(c.position || 'Chưa rõ vị trí')} ${c.department ? `· <span style="color:#64748B;font-weight:500;">${esc(c.department)}</span>` : ''}
+                </div>
+                <div style="display:flex;flex-wrap:wrap;gap:12px;font-size:12.5px;color:#64748B;">
+                  ${c.email ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('mail', 'xs')} ${esc(c.email)}</span>` : ''}
+                  ${c.phone ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('smartPhone', 'xs')} ${esc(c.phone)}</span>` : ''}
+                  ${c.experience_years ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('briefcaseBusiness', 'xs')} ${esc(c.experience_years)}</span>` : ''}
+                  ${c.expected_salary ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('banknote', 'xs')} ${esc(c.expected_salary)}</span>` : ''}
+                  ${c.apply_date ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('calendarDays', 'xs')} ${fmtDate(c.apply_date)}</span>` : ''}
+                  ${c.source ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('globe', 'xs')} ${esc(c.source)}</span>` : ''}
+                </div>
+                ${c.notes ? `<div style="margin-top:6px;font-size:12.5px;color:#475569;background:#F8FAFC;padding:8px 10px;border-radius:8px;">${esc(c.notes)}</div>` : ''}
               </div>
-              <div class="list-item-sub">${esc(c.position||'—')} · ${esc(c.department||'—')}</div>
-              <div style="font-size:11px;color:var(--text-3);margin-top:2px;">
-                ${icon('calendarDays', 'xs')} ${esc(fmtDate(c.apply_date))} · Nguồn: ${esc(c.source||'—')}
+
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                ${c.cv_url ? `<a href="${esc(c.cv_url)}" target="_blank" rel="noopener" class="btn-secondary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center;gap:5px;">${icon('fileText', 'xs')} <span>Xem CV</span></a>` : ''}
+                <button type="button" class="btn-secondary btn-sm btn-resend-mail" data-id="${c.id}" style="display:inline-flex;align-items:center;gap:5px;" ${!c.email ? 'disabled title="Ứng viên chưa có email"' : ''}>${icon('mail', 'xs')} <span>Gửi Gmail</span></button>
+                <button type="button" class="btn-secondary btn-sm btn-edit-cand" data-id="${c.id}" style="display:inline-flex;align-items:center;gap:5px;">${icon('pencil', 'xs')} <span>Xử lý</span></button>
+                ${canManageAll ? `<button type="button" class="btn-secondary btn-sm btn-del-cand" data-id="${c.id}" style="color:#DC2626;display:inline-flex;align-items:center;" title="Xóa hồ sơ">${icon('trash2', 'xs')}</button>` : ''}
               </div>
             </div>
-            ${isAdmin ? `
-              <div style="display:flex;flex-direction:column;gap:5px;flex-shrink:0;">
-                <select class="stage-select" data-cid="${c.id}" style="font-size:11px;padding:4px 6px;border-radius:6px;border:1px solid var(--border);">
-                  ${STAGES.map(s => `<option value="${s.key}" ${c.stage===s.key?'selected':''}>${s.label}</option>`).join('')}
-                </select>
-                <div style="display:flex;gap:4px;">
-                  <button class="btn-xs btn-secondary cand-edit" data-cid="${c.id}" title="Sửa">${icon('pencil', 'xs')}</button>
-                  <button class="btn-xs btn-danger cand-del" data-cid="${c.id}" title="Xóa">${icon('trash2', 'xs')}</button>
-                </div>
-              </div>
-            ` : ''}
           </div>
         `;
-      }).join('') + paginationHTML(pageData);
+      }).join('') + `</div>` + paginationHTML(pageData);
 
-      if (isAdmin) {
-        listEl.querySelectorAll('.stage-select').forEach(sel => {
-          sel.addEventListener('change', async () => {
-            const cid = sel.dataset.cid;
-            try {
-              await api.updateCandidate(cid, { stage: sel.value });
-              const c = allCandidates.find(x => x.id === parseInt(cid));
-              if (c) c.stage = sel.value;
-              toast('Đã cập nhật giai đoạn', 'success');
-            } catch(e) { toast(e.message, 'error'); }
-          });
+      bindPagination(listEl, (p) => { currentPage = p; loadCandidates(false); });
+
+      listEl.querySelectorAll('.btn-edit-cand').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const cand = allCandidates.find(x => Number(x.id) === Number(btn.dataset.id));
+          if (cand) openCandidateForm(cand, me, canManageAll, () => { allCandidates = []; loadCandidates(true); });
         });
-        listEl.querySelectorAll('.cand-edit').forEach(btn => {
-          btn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const c = allCandidates.find(x => x.id === parseInt(btn.dataset.cid));
-            if (c) { allCandidates = []; openCandidateForm(c, loadCandidates); }
-          });
+      });
+
+      listEl.querySelectorAll('.btn-resend-mail').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const id = Number(btn.dataset.id);
+          btn.disabled = true;
+          btn.textContent = 'Đang gửi...';
+          try {
+            const res = await api.resendCandidateEmail(id);
+            toast(res.ok ? 'Đã gửi Gmail cho ứng viên thành công!' : (res.error || 'Chưa gửi được Gmail'), res.ok ? 'success' : 'warning');
+            allCandidates = [];
+            await loadCandidates(true);
+          } catch (err) {
+            toast(err.message || 'Lỗi gửi Gmail', 'error');
+            btn.disabled = false;
+            btn.innerHTML = `${icon('mail', 'xs')} <span>Gửi Gmail</span>`;
+          }
         });
-        listEl.querySelectorAll('.cand-del').forEach(btn => {
-          btn.addEventListener('click', async (e) => {
-            e.stopPropagation();
-            if (!confirm('Xóa ứng viên này?')) return;
-            try {
-              await api.deleteCandidate(btn.dataset.cid);
-              allCandidates = allCandidates.filter(x => x.id !== parseInt(btn.dataset.cid));
-              toast('Đã xóa', 'success');
-              loadCandidates();
-            } catch(e) { toast(e.message, 'error'); }
-          });
+      });
+
+      listEl.querySelectorAll('.btn-del-cand').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          if (!confirm('Xác nhận xóa hồ sơ ứng viên này?')) return;
+          try {
+            await api.deleteCandidate(Number(btn.dataset.id));
+            toast('Đã xóa hồ sơ ứng viên', 'success');
+            allCandidates = [];
+            await loadCandidates(true);
+          } catch (err) {
+            toast(err.message, 'error');
+          }
         });
-      }
-      bindPagination(listEl, page => { currentPage = page; loadCandidates(); });
-    } catch(e) {
-      listEl.innerHTML = emptyHTML('triangleAlert', e.message);
+      });
+    } catch (err) {
+      listEl.innerHTML = emptyHTML('triangleAlert', 'Không thể tải danh sách ứng viên', err.message);
     }
   }
 
-  el._cleanup = () => {};
+  // ════════════════════════════════════════════════════════════════════════
+  //  TAB 2: PUBLIC JOB OPENINGS
+  // ════════════════════════════════════════════════════════════════════════
+  async function renderJobsTab() {
+    const bodyEl = document.getElementById('recruit-tab-body');
+    if (!bodyEl) return;
+    bodyEl.innerHTML = loadingHTML();
 
-  EventBus.bindView(el, 'recruitment', () => loadCandidates());
-  EventBus.bindView(el, 'recruitment:*', () => loadCandidates());
-  EventBus.bindView(el, 'candidate:*', () => loadCandidates());
+    try {
+      const { jobs = [] } = await api.getRecruitmentJobs();
+      bodyEl.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
+          <div>
+            <div style="font-size:15px;font-weight:700;">Danh sách vị trí hiển thị trên Trang ứng tuyển công khai</div>
+            <div style="font-size:13px;color:#64748B;">Các vị trí ở trạng thái "Đang mở" sẽ tự động hiện tại <a href="#/apply" target="_blank" style="color:#EE4D2D;font-weight:600;">#/apply</a>.</div>
+          </div>
+          ${canManageAll ? `<button id="btn-new-job" class="btn-primary btn-sm" type="button">+ Đăng vị trí mới</button>` : ''}
+        </div>
+        <div style="display:grid;gap:12px;">
+          ${jobs.length ? jobs.map(j => `
+            <div class="card" style="padding:16px;">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+                <div style="flex:1;min-width:240px;">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+                    <span style="font-size:15px;font-weight:700;">${esc(j.title)}</span>
+                    <span style="padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;background:${j.status === 'open' ? '#ECFDF5' : '#F1F5F9'};color:${j.status === 'open' ? '#047857' : '#64748B'};">
+                      ${j.status === 'open' ? 'Đang mở tuyển' : 'Đã đóng'}
+                    </span>
+                  </div>
+                  <div style="font-size:13px;color:#64748B;display:flex;flex-wrap:wrap;gap:12px;margin-bottom:6px;">
+                    <span style="display:inline-flex;align-items:center;gap:4px;">${icon('building2', 'xs')} ${esc(j.department)}</span>
+                    <span style="display:inline-flex;align-items:center;gap:4px;">${icon('mapPin', 'xs')} ${esc(j.location)}</span>
+                    <span style="display:inline-flex;align-items:center;gap:4px;">${icon('banknote', 'xs')} ${esc(j.salary_range)}</span>
+                    <span style="display:inline-flex;align-items:center;gap:4px;">${icon('clock3', 'xs')} ${esc(j.employment_type)}</span>
+                  </div>
+                  <div style="font-size:12px;color:#475569;">Link riêng: <code style="background:#F1F5F9;padding:2px 6px;border-radius:4px;">#/apply/${esc(j.slug)}</code></div>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="btn-secondary btn-sm btn-copy-job-link" data-slug="${esc(j.slug)}" style="display:inline-flex;align-items:center;gap:5px;">${icon('link', 'xs')} <span>Copy link</span></button>
+                  ${canManageAll ? `
+                    <button type="button" class="btn-secondary btn-sm btn-toggle-job" data-id="${j.id}" data-status="${j.status === 'open' ? 'closed' : 'open'}">${j.status === 'open' ? 'Đóng tin' : 'Mở lại'}</button>
+                    <button type="button" class="btn-secondary btn-sm btn-del-job" data-id="${j.id}" style="color:#DC2626;display:inline-flex;align-items:center;" title="Xóa tin">${icon('trash2', 'xs')}</button>
+                  ` : ''}
+                </div>
+              </div>
+            </div>
+          `).join('') : emptyHTML('briefcase', 'Chưa có vị trí tuyển dụng nào', 'Bấm "Đăng vị trí mới" để tạo tin tuyển dụng công khai.')}
+        </div>
+      `;
 
-  loadCandidates();
+      document.getElementById('btn-new-job')?.addEventListener('click', () => openJobForm(renderJobsTab));
+      bodyEl.querySelectorAll('.btn-copy-job-link').forEach(btn => {
+        btn.addEventListener('click', () => copyText(publicApplyUrl(btn.dataset.slug), 'Đã sao chép link ứng tuyển riêng cho vị trí này!'));
+      });
+      bodyEl.querySelectorAll('.btn-toggle-job').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          try {
+            await api.updateRecruitmentJob(Number(btn.dataset.id), { status: btn.dataset.status });
+            toast('Đã cập nhật trạng thái tin tuyển dụng', 'success');
+            renderJobsTab();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+      });
+      bodyEl.querySelectorAll('.btn-del-job').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          if (!confirm('Xóa vị trí tuyển dụng này?')) return;
+          try {
+            await api.deleteRecruitmentJob(Number(btn.dataset.id));
+            toast('Đã xóa vị trí tuyển dụng', 'success');
+            renderJobsTab();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+      });
+    } catch (err) {
+      bodyEl.innerHTML = emptyHTML('triangleAlert', 'Lỗi tải tin tuyển dụng', err.message);
+    }
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  //  TAB 3: GMAIL & N8N AUTOMATION CONTROL CENTER (Admin/HCNS/BGD only)
+  // ════════════════════════════════════════════════════════════════════════
+  async function renderAutomationTab() {
+    const bodyEl = document.getElementById('recruit-tab-body');
+    if (!bodyEl) return;
+    bodyEl.innerHTML = loadingHTML();
+
+    try {
+      const [{ settings }, { logs = [] }] = await Promise.all([
+        api.getRecruitmentAutomation(),
+        api.getRecruitmentLogs(30),
+      ]);
+
+      bodyEl.innerHTML = `
+        <div style="display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,0.9fr);gap:18px;align-items:start;" class="recruit-auto-grid">
+          <!-- Config Form -->
+          <form id="auto-settings-form" class="card" style="padding:20px;display:flex;flex-direction:column;gap:14px;">
+            <div>
+              <div style="font-size:16px;font-weight:700;">Cấu hình Tự động gửi Gmail khi Ứng viên nộp đơn</div>
+              <div style="font-size:13px;color:#64748B;margin-top:2px;">Hỗ trợ kết nối qua <strong>n8n Webhook + Node Gmail</strong> (khuyên dùng, dễ nối thêm Zalo/Telegram) hoặc <strong>Google Apps Script Gmail</strong> (miễn phí 100%).</div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+              <div>
+                <label class="field-label">Kênh gửi Gmail tự động</label>
+                <select id="auto-provider" class="input" style="width:100%;">
+                  <option value="n8n_webhook" ${settings.provider === 'n8n_webhook' ? 'selected' : ''}>n8n Webhook → Gmail (Khuyên dùng)</option>
+                  <option value="apps_script_gmail" ${settings.provider === 'apps_script_gmail' ? 'selected' : ''}>Google Apps Script → Gmail cá nhân/công ty</option>
+                  <option value="resend" ${settings.provider === 'resend' ? 'selected' : ''}>Resend Email API</option>
+                  <option value="disabled" ${settings.provider === 'disabled' ? 'selected' : ''}>Tạm tắt gửi tự động</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label">Tên người gửi hiển thị</label>
+                <input id="auto-sender-name" class="input" type="text" value="${esc(settings.sender_name || '')}" style="width:100%;"/>
+              </div>
+            </div>
+
+            <div id="auto-webhook-wrap">
+              <label class="field-label">Webhook URL (n8n Production/Test URL hoặc Google Apps Script Web App URL)</label>
+              <input id="auto-webhook-url" class="input" type="url" value="${esc(settings.webhook_url || '')}" placeholder="https://n8n.tencongty.vn/webhook/netviet-recruitment-gmail" style="width:100%;"/>
+              <div style="font-size:12px;color:#64748B;margin-top:4px;">Import sẵn file <code>integrations/n8n/recruitment-gmail-auto-reply.json</code> vào n8n rồi dán URL vào đây.</div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+              <div>
+                <label class="field-label">Webhook Secret (HMAC-SHA256) ${settings.has_webhook_secret ? `<span style="color:#10B981;font-weight:600;">(Đã lưu: ${esc(settings.webhook_secret_masked)})</span>` : ''}</label>
+                <input id="auto-webhook-secret" class="input" type="password" placeholder="Để trống nếu giữ nguyên" style="width:100%;"/>
+              </div>
+              <div>
+                <label class="field-label">Email nhận phản hồi (Reply-To)</label>
+                <input id="auto-reply-to" class="input" type="email" value="${esc(settings.reply_to_email || '')}" placeholder="hr@netviet.vn" style="width:100%;"/>
+              </div>
+            </div>
+
+            <div id="auto-resend-wrap" style="display:${settings.provider === 'resend' ? 'block' : 'none'};">
+              <label class="field-label">Resend API Key ${settings.has_resend_api_key ? `<span style="color:#10B981;">(Đã lưu: ${esc(settings.resend_api_key_masked)})</span>` : ''}</label>
+              <input id="auto-resend-key" class="input" type="password" placeholder="re_xxxxxxxxx" style="width:100%;"/>
+            </div>
+
+            <div style="display:flex;gap:18px;flex-wrap:wrap;padding:10px 12px;background:#F8FAFC;border-radius:10px;border:1px solid #E2E8F0;">
+              <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+                <input id="auto-reply-enabled" type="checkbox" ${settings.auto_reply_enabled ? 'checked' : ''}/>
+                Tự động gửi Gmail ngay khi ứng viên nộp đơn
+              </label>
+              <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+                <input id="auto-stage-enabled" type="checkbox" ${settings.auto_stage_email_enabled ? 'checked' : ''}/>
+                Tự động gửi Gmail khi đổi sang Mời PV / Offer / Từ chối
+              </label>
+            </div>
+
+            <div style="border-top:1px solid #E2E8F0;padding-top:12px;">
+              <div style="font-size:13.5px;font-weight:700;margin-bottom:6px;">Mẫu Gmail xác nhận khi nộp đơn (Biến hỗ trợ: <code>{{name}}</code>, <code>{{position}}</code>, <code>{{application_code}}</code>, <code>{{company_name}}</code>)</div>
+              <input id="auto-subject-applied" class="input" type="text" value="${esc(settings.subject_applied || '')}" style="width:100%;margin-bottom:8px;" placeholder="Tiêu đề email"/>
+              <textarea id="auto-body-applied" class="input" rows="5" style="width:100%;font-family:inherit;">${esc(settings.body_applied || '')}</textarea>
+            </div>
+
+            <div style="display:flex;justify-content:flex-end;gap:10px;">
+              <button type="submit" id="btn-save-auto" class="btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:6px;">${icon('save', 'xs')} <span>Lưu cấu hình Automation</span></button>
+            </div>
+          </form>
+
+          <!-- Right column: Test Email + Delivery Logs -->
+          <div style="display:flex;flex-direction:column;gap:16px;">
+            <div class="card" style="padding:18px;">
+              <div style="font-size:15px;font-weight:700;margin-bottom:4px;">Kiểm thử kết nối gửi Gmail</div>
+              <div style="font-size:12.5px;color:#64748B;margin-bottom:12px;">Bắn ngay 1 sự kiện <code>candidate.applied</code> mẫu sang n8n / Apps Script để xác nhận Gmail gửi thành công.</div>
+              <div style="display:flex;gap:8px;">
+                <input id="test-email-input" class="input" type="email" value="${esc(me.email || '')}" placeholder="email-cua-ban@gmail.com" style="flex:1;"/>
+                <button type="button" id="btn-test-auto" class="btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:6px;">${icon('send', 'xs')} <span>Gửi thử</span></button>
+              </div>
+              <div id="test-auto-result" style="margin-top:10px;font-size:12.5px;display:none;"></div>
+            </div>
+
+            <div class="card" style="padding:18px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                <div style="font-size:15px;font-weight:700;">Lịch sử bắn Gmail / Webhook</div>
+                <span style="font-size:12px;color:#64748B;font-variant-numeric:tabular-nums;">${logs.length} lượt gần nhất</span>
+              </div>
+              ${logs.length ? `
+                <div style="display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;">
+                  ${logs.map(l => `
+                    <div style="padding:10px;border-radius:10px;border:1px solid #E2E8F0;background:#F8FAFC;font-size:12px;">
+                      <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:4px;">
+                        <strong style="color:#0F172A;">${esc(l.recipient_email || '—')}</strong>
+                        ${emailBadgeHTML(l.status)}
+                      </div>
+                      <div style="color:#475569;margin-bottom:2px;">${esc(l.event_type)} · <code>${esc(l.application_code || '')}</code> · HTTP ${l.http_status || 0}</div>
+                      ${l.error_message ? `<div style="color:#B91C1C;margin-top:2px;">${esc(l.error_message)}</div>` : ''}
+                      <div style="color:#94A3B8;font-size:11px;margin-top:2px;">${esc(l.created_at || '')}</div>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : `<div style="font-size:13px;color:#64748B;text-align:center;padding:18px;">Chưa có lịch sử gửi Gmail nào.</div>`}
+            </div>
+          </div>
+        </div>
+        <style>
+          @media (max-width: 960px) { .recruit-auto-grid { grid-template-columns: 1fr !important; } }
+        </style>
+      `;
+
+      const providerSel = document.getElementById('auto-provider');
+      providerSel?.addEventListener('change', () => {
+        document.getElementById('auto-resend-wrap').style.display = providerSel.value === 'resend' ? 'block' : 'none';
+      });
+
+      document.getElementById('auto-settings-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('btn-save-auto');
+        btn.disabled = true;
+        try {
+          await api.updateRecruitmentAutomation({
+            provider: document.getElementById('auto-provider').value,
+            sender_name: document.getElementById('auto-sender-name').value.trim(),
+            webhook_url: document.getElementById('auto-webhook-url').value.trim(),
+            webhook_secret: document.getElementById('auto-webhook-secret').value.trim(),
+            reply_to_email: document.getElementById('auto-reply-to').value.trim(),
+            resend_api_key: document.getElementById('auto-resend-key')?.value.trim() || '',
+            auto_reply_enabled: document.getElementById('auto-reply-enabled').checked,
+            auto_stage_email_enabled: document.getElementById('auto-stage-enabled').checked,
+            subject_applied: document.getElementById('auto-subject-applied').value,
+            body_applied: document.getElementById('auto-body-applied').value,
+          });
+          toast('Đã lưu cấu hình tự động gửi Gmail!', 'success');
+          renderAutomationTab();
+        } catch (err) {
+          toast(err.message || 'Lỗi lưu cấu hình', 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      document.getElementById('btn-test-auto')?.addEventListener('click', async () => {
+        const email = document.getElementById('test-email-input').value.trim();
+        const resEl = document.getElementById('test-auto-result');
+        const btn = document.getElementById('btn-test-auto');
+        btn.disabled = true;
+        btn.textContent = 'Đang gửi...';
+        try {
+          const r = await api.testRecruitmentAutomation({ recipient_email: email });
+          resEl.style.display = 'block';
+          resEl.style.color = r.ok ? '#047857' : '#B91C1C';
+          resEl.textContent = r.ok
+            ? `✓ Thành công (HTTP ${r.http_status}) — Đã gửi tới ${email}.`
+            : `✗ Thất bại: ${r.error || 'Kiểm tra lại Webhook URL / API key'}`;
+          renderAutomationTab();
+        } catch (err) {
+          resEl.style.display = 'block';
+          resEl.style.color = '#B91C1C';
+          resEl.textContent = `✗ ${err.message}`;
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = `${icon('send', 'xs')} <span>Gửi thử</span>`;
+        }
+      });
+    } catch (err) {
+      bodyEl.innerHTML = emptyHTML('triangleAlert', 'Không thể tải cấu hình Automation', err.message);
+    }
+  }
+
+  EventBus.bindView(el, 'recruitment', () => { allCandidates = []; if (activeTab === 'candidates') loadCandidates(true); });
+  EventBus.bindView(el, 'recruitment:*', () => { allCandidates = []; if (activeTab === 'candidates') loadCandidates(true); });
+
+  await renderActiveTab();
 }
 
-function openCandidateForm(cand, onRefresh = noop) {
-  onRefresh = safeCb(onRefresh);
-  const isEdit = !!cand;
-  openModal(isEdit ? 'Sửa ứng viên' : 'Thêm ứng viên mới', `
-    <div class="field"><label>Họ tên *</label>
-      <input type="text" id="cf-name" value="${esc(cand?.name||'')}" placeholder="Nguyễn Văn A"/>
-    </div>
-    <div class="input-row">
-      <div class="field"><label>Vị trí ứng tuyển</label>
-        <input type="text" id="cf-position" value="${esc(cand?.position||'')}" placeholder="Content Writer"/>
+function openCandidateForm(cand, me, canManageAll, onSaved) {
+  const isEdit = Boolean(cand);
+  openModal(isEdit ? `Xử lý hồ sơ — ${esc(cand.name)}` : 'Thêm ứng viên mới', `
+    <form id="cand-modal-form" style="display:flex;flex-direction:column;gap:12px;">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div>
+          <label class="field-label">Họ và tên *</label>
+          <input id="cf-name" class="input" required value="${esc(cand?.name || '')}" style="width:100%;"/>
+        </div>
+        <div>
+          <label class="field-label">Vị trí ứng tuyển *</label>
+          <input id="cf-pos" class="input" required value="${esc(cand?.position || '')}" style="width:100%;"/>
+        </div>
       </div>
-      <div class="field"><label>Phòng ban</label>
-        <select id="cf-dept">
-          <option value="">-- Chọn phòng ban --</option>
-          ${DEPT_LIST.map(d => `<option value="${d}" ${cand?.department===d?'selected':''}>${d}</option>`).join('')}
-        </select>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div>
+          <label class="field-label">Email</label>
+          <input id="cf-email" class="input" type="email" value="${esc(cand?.email || '')}" style="width:100%;"/>
+        </div>
+        <div>
+          <label class="field-label">Số điện thoại / Zalo</label>
+          <input id="cf-phone" class="input" value="${esc(cand?.phone || '')}" style="width:100%;"/>
+        </div>
       </div>
-    </div>
-    <div class="input-row">
-      <div class="field"><label>Ngày ứng tuyển (dd/mm/yyyy)</label>
-        <input type="text" id="cf-date" value="${fmtDateInput(cand?.apply_date||new Date().toISOString().slice(0,10))}" placeholder="dd/mm/yyyy" inputmode="numeric"/>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div>
+          <label class="field-label">Phòng ban</label>
+          <select id="cf-dept" class="input" style="width:100%;" ${!canManageAll ? 'disabled' : ''}>
+            ${DEPT_LIST.map(d => `<option value="${esc(d)}" ${(cand?.department || me.department) === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="field-label">Giai đoạn tuyển dụng</label>
+          <select id="cf-stage" class="input" style="width:100%;">
+            ${STAGES.map(s => `<option value="${s.key}" ${(cand?.stage || 'received') === s.key ? 'selected' : ''}>${s.label}</option>`).join('')}
+          </select>
+        </div>
       </div>
-      <div class="field"><label>Nguồn</label>
-        <select id="cf-source">
-          ${SOURCES.map(s => `<option value="${s}" ${cand?.source===s?'selected':''}>${s}</option>`).join('')}
-        </select>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div>
+          <label class="field-label">Lịch phỏng vấn (nếu có)</label>
+          <input id="cf-interview" class="input" placeholder="VD: 09:30 Thứ 5, 18/12" value="${esc(cand?.interview_at || '')}" style="width:100%;"/>
+        </div>
+        <div>
+          <label class="field-label">Nguồn ứng tuyển</label>
+          <select id="cf-source" class="input" style="width:100%;">
+            ${SOURCES.map(s => `<option value="${esc(s)}" ${(cand?.source || 'Trang tuyển dụng NetViet') === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+          </select>
+        </div>
       </div>
-    </div>
-    <div class="field"><label>Giai đoạn</label>
-      <select id="cf-stage">
-        ${STAGES.map(s => `<option value="${s.key}" ${cand?.stage===s.key?'selected':''}>${s.label}</option>`).join('')}
-      </select>
-    </div>
-    <div class="field"><label>Ghi chú</label>
-      <textarea id="cf-notes" rows="3" placeholder="Ghi chú về ứng viên...">${esc(cand?.notes||'')}</textarea>
-    </div>
-  `, `
-    <button class="btn-secondary" onclick="document.getElementById('modal-overlay').classList.add('hidden')">Hủy</button>
-    ${isEdit ? `<button class="btn-danger" id="cf-del">Xóa</button>` : ''}
-    <button class="btn-primary" id="cf-save">Lưu</button>
+      <div>
+        <label class="field-label">Link CV / Portfolio</label>
+        <input id="cf-cv" class="input" type="url" value="${esc(cand?.cv_url || '')}" placeholder="https://..." style="width:100%;"/>
+      </div>
+      <div>
+        <label class="field-label">Ghi chú / Nhận xét phỏng vấn</label>
+        <textarea id="cf-notes" class="input" rows="3" style="width:100%;">${esc(cand?.notes || '')}</textarea>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+        <input id="cf-send-email" type="checkbox" checked/>
+        ${isEdit ? 'Tự động gửi Gmail thông báo nếu đổi sang Mời PV / Offer / Từ chối' : 'Tự động gửi Gmail xác nhận tiếp nhận hồ sơ ngay'}
+      </label>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+        <button type="button" class="btn-secondary btn-sm" id="cf-cancel">Hủy</button>
+        <button type="submit" class="btn-primary btn-sm">${isEdit ? 'Lưu thay đổi' : 'Tạo hồ sơ'}</button>
+      </div>
+    </form>
   `);
 
-  document.getElementById('cf-save').addEventListener('click', async () => {
-    const name = document.getElementById('cf-name').value.trim();
-    if (!name) { toast('Vui lòng nhập tên ứng viên', 'error'); return; }
-    const data = {
-      name,
-      position:   document.getElementById('cf-position').value.trim(),
+  document.getElementById('cf-cancel')?.addEventListener('click', closeModal);
+  document.getElementById('cand-modal-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload = {
+      name: document.getElementById('cf-name').value.trim(),
+      position: document.getElementById('cf-pos').value.trim(),
+      email: document.getElementById('cf-email').value.trim(),
+      phone: document.getElementById('cf-phone').value.trim(),
       department: document.getElementById('cf-dept').value,
-      apply_date: parseDateInput(document.getElementById('cf-date').value),
-      source:     document.getElementById('cf-source').value,
-      stage:      document.getElementById('cf-stage').value,
-      notes:      document.getElementById('cf-notes').value.trim(),
+      stage: document.getElementById('cf-stage').value,
+      interview_at: document.getElementById('cf-interview').value.trim(),
+      source: document.getElementById('cf-source').value,
+      cv_url: document.getElementById('cf-cv').value.trim(),
+      notes: document.getElementById('cf-notes').value.trim(),
     };
+    const sendMail = document.getElementById('cf-send-email').checked;
     try {
-      if (isEdit) await api.updateCandidate(cand.id, data);
-      else await api.createCandidate(data);
+      if (isEdit) {
+        payload.send_stage_email = sendMail;
+        const r = await api.updateCandidate(cand.id, payload);
+        toast(r.email_result?.ok ? 'Đã cập nhật hồ sơ & gửi Gmail tự động!' : 'Đã cập nhật hồ sơ ứng viên', 'success');
+      } else {
+        payload.send_auto_email = sendMail;
+        await api.createCandidate(payload);
+        toast('Đã thêm ứng viên mới', 'success');
+      }
       closeModal();
-      toast(isEdit ? 'Đã cập nhật ứng viên' : 'Đã thêm ứng viên', 'success');
-      onRefresh();
-    } catch(e) { toast(e.message, 'error'); }
+      onSaved?.();
+    } catch (err) {
+      toast(err.message || 'Lỗi lưu hồ sơ', 'error');
+    }
   });
+}
 
-  document.getElementById('cf-del')?.addEventListener('click', async () => {
-    if (!confirm(`Xóa ứng viên "${cand.name}"?`)) return;
+function openJobForm(onSaved) {
+  openModal('Đăng vị trí tuyển dụng công khai', `
+    <form id="job-modal-form" style="display:flex;flex-direction:column;gap:12px;">
+      <div>
+        <label class="field-label">Tên vị trí *</label>
+        <input id="jf-title" class="input" required placeholder="VD: Chuyên viên SEO & Content Marketing" style="width:100%;"/>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div>
+          <label class="field-label">Phòng ban</label>
+          <select id="jf-dept" class="input" style="width:100%;">
+            ${DEPT_LIST.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="field-label">Mức lương</label>
+          <input id="jf-salary" class="input" value="15 – 22 triệu" style="width:100%;"/>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div>
+          <label class="field-label">Địa điểm làm việc</label>
+          <input id="jf-location" class="input" value="TP. Hồ Chí Minh (Văn phòng)" style="width:100%;"/>
+        </div>
+        <div>
+          <label class="field-label">Hình thức</label>
+          <input id="jf-type" class="input" value="Toàn thời gian" style="width:100%;"/>
+        </div>
+      </div>
+      <div>
+        <label class="field-label">Mô tả công việc</label>
+        <textarea id="jf-desc" class="input" rows="3" style="width:100%;"></textarea>
+      </div>
+      <div>
+        <label class="field-label">Yêu cầu ứng viên</label>
+        <textarea id="jf-req" class="input" rows="3" style="width:100%;"></textarea>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn-secondary btn-sm" id="jf-cancel">Hủy</button>
+        <button type="submit" class="btn-primary btn-sm">Đăng tin tuyển dụng</button>
+      </div>
+    </form>
+  `);
+  document.getElementById('jf-cancel')?.addEventListener('click', closeModal);
+  document.getElementById('job-modal-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
     try {
-      await api.deleteCandidate(cand.id);
+      await api.createRecruitmentJob({
+        title: document.getElementById('jf-title').value.trim(),
+        department: document.getElementById('jf-dept').value,
+        salary_range: document.getElementById('jf-salary').value.trim(),
+        location: document.getElementById('jf-location').value.trim(),
+        employment_type: document.getElementById('jf-type').value.trim(),
+        description: document.getElementById('jf-desc').value.trim(),
+        requirements: document.getElementById('jf-req').value.trim(),
+        status: 'open',
+      });
+      toast('Đã đăng vị trí tuyển dụng lên trang công khai!', 'success');
       closeModal();
-      toast('Đã xóa', 'success');
-      onRefresh();
-    } catch(e) { toast(e.message, 'error'); }
+      onSaved?.();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
   });
 }

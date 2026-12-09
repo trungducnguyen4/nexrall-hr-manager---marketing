@@ -1,11 +1,11 @@
 // ════════════════════════════════════════════════
 //  HR Manager — Main App Entry
 // ════════════════════════════════════════════════
-import { api, setToken, loadToken, getToken, clearCache } from './api.js?v=20261205-audit-logs-v1';
+import { api, setToken, loadToken, getToken, clearCache } from './api.js?v=20261209-recruitment-v1';
 import { realtime } from './realtime.js';
 import { EventBus } from './event-bus.js';
 import { initNativeShell, verifyBiometricIfAvailable } from './native.js';
-import { setAvatar, toast, initials, avatarColor, closeModal, isHcnsDepartment, canAccessAuditLogs, roleLabel, yieldToMain, emptyHTML, esc } from './utils.js?v=20261205-audit-logs-v1';
+import { setAvatar, toast, initials, avatarColor, closeModal, isHcnsDepartment, canAccessAuditLogs, canAccessRecruitment, roleLabel, yieldToMain, emptyHTML, esc } from './utils.js?v=20261209-recruitment-v1';
 import { icon } from './icons.js';
 import { playChatSound, playMentionSound, playTaskSound, isSoundEnabled, toggleSound } from './sound.js';
 import { autoSyncPushSubscription } from './push.js';
@@ -24,7 +24,8 @@ async function getView(name) {
     else if (name === 'settings')    _viewModules[name] = await import('./views/settings.js?v=20260826-webpush-lockscreen-v25');
     else if (name === 'taskpanel')   _viewModules[name] = await import('./views/taskpanel.js?v=20260826-taskpanel-mention-fix-v10');
     else if (name === 'departments') _viewModules[name] = await import('./views/departments.js');
-    else if (name === 'recruitment') _viewModules[name] = await import('./views/recruitment.js');
+    else if (name === 'recruitment') _viewModules[name] = await import('./views/recruitment.js?v=20261209-recruitment-v3');
+    else if (name === 'public-apply') _viewModules[name] = await import('./views/public-apply.js?v=20261209-recruitment-v3');
     else if (name === 'payroll')     _viewModules[name] = await import('./views/payroll.js?v=20260916-excel-payroll-v5');
     else if (name === 'leave')       _viewModules[name] = await import('./views/leave.js?v=20260921-two-step-approval-v2');
     else if (name === 'campaigns')   _viewModules[name] = await import('./views/campaigns.js?v=20260811-hr-access-v1');
@@ -52,12 +53,47 @@ let _chatUnreadWatchersBound = false;
 let _realtimeUnsubs = [];
 
 // ── DOM refs ────────────────────────────────────
-const loginScreen  = document.getElementById('login-screen');
-const appEl        = document.getElementById('app');
-const contentEl    = document.getElementById('content');
-const sidebarEl    = document.getElementById('sidebar');
+const loginScreen    = document.getElementById('login-screen');
+const publicApplyEl  = document.getElementById('public-apply-screen');
+const appEl          = document.getElementById('app');
+const contentEl      = document.getElementById('content');
+const sidebarEl      = document.getElementById('sidebar');
 const sidebarOverlay = document.getElementById('sidebar-overlay');
 const isDesktop = () => window.innerWidth >= 768;
+
+function getPublicApplySlug() {
+  const hash = location.hash || '';
+  const cleaned = hash.replace(/^#\/?/, '').split('?')[0];
+  const segments = cleaned.split('/').filter(Boolean);
+  if (segments[0] === 'apply') return segments[1] || '';
+  if (location.pathname === '/apply' || location.pathname.startsWith('/apply/')) {
+    return location.pathname.replace(/^\/apply\/?/, '').split('/')[0] || '';
+  }
+  return null;
+}
+
+function isPublicApplyRoute() {
+  return getPublicApplySlug() !== null;
+}
+
+async function mountPublicApply() {
+  const slug = getPublicApplySlug() || '';
+  loginScreen?.classList.add('hidden');
+  appEl?.classList.add('hidden');
+  publicApplyEl?.classList.remove('hidden');
+  const mod = await getView('public-apply');
+  if (mod && typeof mod.renderPublicApply === 'function' && publicApplyEl) {
+    await mod.renderPublicApply(publicApplyEl, { slug, isAuthenticated: Boolean(me) });
+    normalizeIcons(publicApplyEl);
+  }
+}
+
+function unmountPublicApply() {
+  if (publicApplyEl) {
+    publicApplyEl.classList.add('hidden');
+    publicApplyEl.innerHTML = '';
+  }
+}
 
 // ════════════════════════════════════════════════
 //  LOGIN
@@ -112,6 +148,12 @@ function showLoginError(msg) {
 async function boot() {
   loginUser.value = '';
   loginPw.value = '';
+
+  if (isPublicApplyRoute()) {
+    await mountPublicApply();
+    return;
+  }
+  unmountPublicApply();
 
   const token = await loadToken();
   if (!token) {
@@ -676,6 +718,7 @@ function initApp() {
   const adminNav = document.getElementById('admin-nav');
   if (!isManager) adminNav.style.display = 'none';
   else adminNav.style.display = '';
+  document.getElementById('recruitment-nav-item')?.classList.toggle('hidden', !canAccessRecruitment(me));
   document.getElementById('audit-logs-nav-item')?.classList.toggle('hidden', !canAccessAuditLogs(me));
   document.getElementById('db-admin-nav-item')?.classList.toggle('hidden', me.role !== 'admin');
   const alertButton = document.getElementById('employee-alert-button');
@@ -858,7 +901,23 @@ async function route() {
   const segments = routeKey.split('/').filter(Boolean);
   const path = segments[0] || 'dashboard';
 
-  if (path === 'departments' || path === 'recruitment' || path === 'campaigns') {
+  if (isPublicApplyRoute()) {
+    await mountPublicApply();
+    return;
+  }
+  unmountPublicApply();
+  if (me) {
+    appEl?.classList.remove('hidden');
+    loginScreen?.classList.add('hidden');
+  }
+
+  if (path === 'departments' || path === 'campaigns') {
+    location.hash = '#/dashboard';
+    return;
+  }
+
+  if (path === 'recruitment' && me && !canAccessRecruitment(me)) {
+    toast('Bạn không có quyền truy cập phân hệ Tuyển dụng', 'warning');
     location.hash = '#/dashboard';
     return;
   }
@@ -1055,6 +1114,16 @@ function startClock() {
 // ════════════════════════════════════════════════
 //  START
 // ════════════════════════════════════════════════
+window.addEventListener('hashchange', () => {
+  if (!me) {
+    if (isPublicApplyRoute()) {
+      mountPublicApply();
+    } else {
+      unmountPublicApply();
+      boot();
+    }
+  }
+});
 window.onerror = (msg, src, line, col, err) => console.error('APP ERROR:', msg, err);
 initNativeShell();
 normalizeIcons(document);
