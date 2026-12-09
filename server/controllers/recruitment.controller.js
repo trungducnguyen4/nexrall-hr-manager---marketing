@@ -1,0 +1,688 @@
+// ════════════════════════════════════════════════════════════════════════════
+//  Recruitment Controller — Public Apply Portal + Internal ATS + Gmail/n8n
+// ════════════════════════════════════════════════════════════════════════════
+import { json } from '../lib/response.js';
+import { isHcns, isBgd } from '../lib/roles.js';
+import { deptNormKey } from '../services/departments.service.js';
+import { recordAuditEvent } from '../services/audit-log.service.js';
+import {
+  ensureRecruitmentSchema,
+  slugifyJobTitle,
+  generateApplicationCode,
+  getAutomationSettings,
+  mapStageToEventType,
+  dispatchRecruitmentEvent,
+} from '../services/recruitment-automation.service.js';
+
+function isValidEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email || '').trim());
+}
+
+function isValidHttpUrl(str) {
+  if (!str) return true;
+  try {
+    const u = new URL(str);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch (_) {
+    return false;
+  }
+}
+
+export function canManageAllRecruitment(me) {
+  if (!me) return false;
+  return me.role === 'admin' || isHcns(me) || isBgd(me);
+}
+
+export function canAccessRecruitment(me) {
+  if (!me) return false;
+  return canManageAllRecruitment(me) || me.role === 'manager';
+}
+
+function sameDepartment(deptA, deptB) {
+  const a = deptNormKey(deptA || '');
+  const b = deptNormKey(deptB || '');
+  return Boolean(a && b && a === b);
+}
+
+function maskSecret(val) {
+  const s = String(val || '').trim();
+  if (!s) return '';
+  if (s.length <= 8) return '••••••••';
+  return `${s.slice(0, 4)}••••${s.slice(-4)}`;
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  PUBLIC ROUTES (No Auth Token Required)
+// ════════════════════════════════════════════════════════════════════════════
+export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { rateLimit, broadcastAppEvent, fetchImpl = fetch } = {}) {
+  if (path === '/api/public/jobs' && request.method === 'GET') {
+    await ensureRecruitmentSchema(env);
+    const { results } = await env.DB.prepare(
+      "SELECT id, slug, title, department, location, employment_type, salary_range, description, requirements, status, created_at FROM job_openings WHERE status = 'open' ORDER BY id DESC"
+    ).all();
+
+    let companyName = 'NetViet Marketing Pro';
+    try {
+      const row = await env.DB.prepare("SELECT value FROM app_settings WHERE key = 'company_name'").first();
+      if (row?.value) companyName = String(row.value).trim();
+    } catch (_) {}
+
+    return json({
+      company_name: companyName,
+      jobs: results || [],
+    });
+  }
+
+  if (path === '/api/public/apply' && request.method === 'POST') {
+    await ensureRecruitmentSchema(env);
+
+    // Rate-limit by IP to prevent bot floods
+    if (typeof rateLimit === 'function') {
+      const ip = request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'public-apply';
+      const rl = await rateLimit(env, `public_apply:${ip}`, 10, 600);
+      if (rl && rl.allowed === false) {
+        return json({ error: 'Bạn đã gửi quá nhiều hồ sơ trong thời gian ngắn. Vui lòng thử lại sau ít phút.' }, 429);
+      }
+    }
+
+    const contentType = (request.headers.get('Content-Type') || '').toLowerCase();
+    let b = {};
+    let cvFile = null;
+
+    if (contentType.includes('multipart/form-data')) {
+      const form = await request.formData();
+      b = {
+        name: form.get('name'),
+        email: form.get('email'),
+        phone: form.get('phone'),
+        job_opening_id: form.get('job_opening_id'),
+        position: form.get('position'),
+        department: form.get('department'),
+        experience_years: form.get('experience_years'),
+        expected_salary: form.get('expected_salary'),
+        cv_url: form.get('cv_url'),
+        notes: form.get('notes'),
+        source: form.get('source'),
+        website_hp: form.get('website_hp'),
+      };
+      const maybeFile = form.get('cv_file');
+      if (maybeFile && typeof maybeFile.arrayBuffer === 'function' && maybeFile.size > 0) {
+        cvFile = maybeFile;
+      }
+    } else {
+      b = await request.json().catch(() => ({}));
+    }
+
+    // Honeypot anti-spam check
+    if (String(b.website_hp || '').trim() !== '') {
+      return json({ error: 'Yêu cầu không hợp lệ' }, 400);
+    }
+
+    const name = String(b.name || '').trim();
+    const email = String(b.email || '').trim().toLowerCase();
+    const phone = String(b.phone || '').trim();
+    const cvUrl = String(b.cv_url || '').trim();
+    const expectedSalary = String(b.expected_salary || '').trim();
+    const experienceYears = String(b.experience_years || '').trim();
+    const notes = String(b.notes || '').trim();
+
+    if (!name || name.length < 2) return json({ error: 'Vui lòng nhập họ và tên đầy đủ' }, 400);
+    if (!email || !isValidEmail(email)) return json({ error: 'Vui lòng nhập địa chỉ email hợp lệ để nhận phản hồi' }, 400);
+    if (!phone || phone.replace(/\D/g, '').length < 9) return json({ error: 'Vui lòng nhập số điện thoại hợp lệ' }, 400);
+    if (cvUrl && !isValidHttpUrl(cvUrl)) return json({ error: 'Link CV / Portfolio phải bắt đầu bằng http:// hoặc https://' }, 400);
+
+    // Resolve Job Opening if provided
+    let jobOpening = null;
+    if (b.job_opening_id) {
+      jobOpening = await env.DB.prepare("SELECT * FROM job_openings WHERE id = ? AND status = 'open'")
+        .bind(Number(b.job_opening_id))
+        .first();
+    }
+    const position = String(jobOpening?.title || b.position || '').trim();
+    const department = String(jobOpening?.department || b.department || 'Marketing').trim();
+    if (!position) return json({ error: 'Vui lòng chọn hoặc nhập vị trí ứng tuyển' }, 400);
+
+    // Duplicate guard (same email + position within last 5 minutes)
+    const recentDup = await env.DB.prepare(
+      "SELECT id, application_code FROM candidates WHERE lower(email) = ? AND lower(position) = ? AND created_at >= datetime('now','localtime','-5 minutes') LIMIT 1"
+    ).bind(email, position.toLowerCase()).first().catch(() => null);
+    if (recentDup) {
+      return json({
+        ok: true,
+        duplicate: true,
+        id: recentDup.id,
+        application_code: recentDup.application_code || generateApplicationCode(recentDup.id),
+        message: 'Hồ sơ của bạn cho vị trí này vừa được tiếp nhận trước đó ít phút.',
+      });
+    }
+
+    // Validate optional CV file upload
+    if (cvFile) {
+      const fName = String(cvFile.name || 'CV.pdf').trim();
+      const ext = fName.toLowerCase().split('.').pop();
+      if (!['pdf', 'doc', 'docx'].includes(ext)) {
+        return json({ error: 'File CV chỉ hỗ trợ định dạng PDF, DOC hoặc DOCX' }, 400);
+      }
+      if (cvFile.size > 10 * 1024 * 1024) {
+        return json({ error: 'Dung lượng file CV không được vượt quá 10 MB' }, 400);
+      }
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const insertRes = await env.DB.prepare(`
+      INSERT INTO candidates (
+        user_id, name, position, department, apply_date, source, stage,
+        notes, email, phone, cv_url, expected_salary, experience_years,
+        job_opening_id, email_status
+      ) VALUES (?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?, ?, ?, 'pending')
+    `).bind(
+      env.USER_ID || 1,
+      name,
+      position,
+      department,
+      today,
+      String(b.source || 'Trang tuyển dụng NetViet').trim(),
+      notes,
+      email,
+      phone,
+      cvUrl,
+      expectedSalary,
+      experienceYears,
+      jobOpening?.id || null
+    ).run();
+
+    const candidateId = insertRes.meta.last_row_id;
+    const applicationCode = generateApplicationCode(candidateId);
+
+    // Save application_code
+    await env.DB.prepare('UPDATE candidates SET application_code = ? WHERE id = ?')
+      .bind(applicationCode, candidateId)
+      .run();
+
+    // Upload CV file to R2 if available
+    if (cvFile && env.HR_DOCUMENTS) {
+      try {
+        const bytes = await cvFile.arrayBuffer();
+        const storageKey = `candidates/${candidateId}/cv-${crypto.randomUUID()}`;
+        await env.HR_DOCUMENTS.put(storageKey, bytes, {
+          httpMetadata: { contentType: cvFile.type || 'application/pdf', cacheControl: 'private, no-store' },
+          customMetadata: { candidate_id: String(candidateId), source: 'public-apply' },
+        });
+        await env.DB.prepare(
+          'UPDATE candidates SET cv_storage_key=?, cv_original_filename=?, cv_content_type=?, cv_byte_size=? WHERE id=?'
+        ).bind(storageKey, cvFile.name || 'CV.pdf', cvFile.type || 'application/pdf', cvFile.size, candidateId).run();
+      } catch (_) {}
+    }
+
+    const candidateObj = {
+      id: candidateId,
+      application_code: applicationCode,
+      name,
+      email,
+      phone,
+      position,
+      department,
+      stage: 'received',
+      source: String(b.source || 'Trang tuyển dụng NetViet').trim(),
+      cv_url: cvUrl,
+      expected_salary: expectedSalary,
+      experience_years: experienceYears,
+      notes,
+    };
+
+    // Broadcast realtime update to HCNS / Admin viewing recruitment module
+    if (typeof broadcastAppEvent === 'function') {
+      const pushPromise = Promise.resolve(broadcastAppEvent(env, {
+        type: 'recruitment:updated',
+        candidate_id: candidateId,
+        application_code: applicationCode,
+        candidate_name: name,
+        position,
+      })).catch(() => {});
+      if (ctx?.waitUntil) ctx.waitUntil(pushPromise);
+    }
+
+    // Dispatch Gmail / n8n automation
+    const emailResult = await dispatchRecruitmentEvent(env, {
+      eventType: 'candidate.applied',
+      candidate: candidateObj,
+      jobOpening,
+      actor: null,
+      fetchImpl,
+    });
+
+    return json({
+      ok: true,
+      id: candidateId,
+      application_code: applicationCode,
+      email_status: emailResult.status,
+      email_message: emailResult.ok
+        ? `Hệ thống đã tự động gửi email xác nhận tới ${email}.`
+        : `Hồ sơ ${applicationCode} đã được lưu thành công vào hệ thống tuyển dụng.`,
+    }, 201);
+  }
+
+  return null;
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  PROTECTED ROUTES (Require Authenticated User + 5-Tier Role Matrix)
+// ════════════════════════════════════════════════════════════════════════════
+export async function handleRecruitmentRoutes(request, env, me, path, url, { broadcastAppEvent, fetchImpl = fetch } = {}) {
+  const isRecruitmentPath =
+    path === '/api/candidates' ||
+    path.startsWith('/api/candidates/') ||
+    path.startsWith('/api/recruitment/');
+
+  if (!isRecruitmentPath) return null;
+
+  if (!canAccessRecruitment(me)) {
+    return json({ error: 'Bạn không có quyền truy cập phân hệ Tuyển dụng' }, 403);
+  }
+
+  await ensureRecruitmentSchema(env);
+  const fullAccess = canManageAllRecruitment(me);
+
+  // ── CANDIDATES LIST ──────────────────────────────────────────────────────
+  if (path === '/api/candidates' && request.method === 'GET') {
+    const stageFilter = url.searchParams.get('stage') || '';
+    let q = 'SELECT * FROM candidates ORDER BY id DESC';
+    const params = [];
+    if (stageFilter) {
+      q = 'SELECT * FROM candidates WHERE stage = ? ORDER BY id DESC';
+      params.push(stageFilter);
+    }
+    const { results } = await env.DB.prepare(q).bind(...params).all();
+    let list = results || [];
+    if (!fullAccess) {
+      list = list.filter(c => sameDepartment(c.department, me.department));
+    }
+    return json({
+      candidates: list,
+      permissions: {
+        can_manage_all: fullAccess,
+        can_configure_automation: fullAccess,
+        scoped_department: fullAccess ? null : (me.department || ''),
+      },
+    });
+  }
+
+  // ── CANDIDATE CREATE (Manual by HR / Manager) ────────────────────────────
+  if (path === '/api/candidates' && request.method === 'POST') {
+    const b = await request.json();
+    if (!b.name) return json({ error: 'Thiếu tên ứng viên' }, 400);
+    const dept = fullAccess ? (b.department || b.department_id || '') : (me.department || '');
+    const r = await env.DB.prepare(`
+      INSERT INTO candidates (
+        user_id, name, position, department, department_id, apply_date, source,
+        stage, notes, email, phone, cv_url, expected_salary, experience_years, interview_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      env.USER_ID || me.id,
+      String(b.name).trim(),
+      String(b.position || '').trim(),
+      dept,
+      b.department_id || null,
+      b.apply_date || new Date().toISOString().slice(0, 10),
+      b.source || 'Khác',
+      b.stage || 'received',
+      b.notes || '',
+      String(b.email || '').trim().toLowerCase(),
+      String(b.phone || '').trim(),
+      String(b.cv_url || '').trim(),
+      String(b.expected_salary || '').trim(),
+      String(b.experience_years || '').trim(),
+      String(b.interview_at || '').trim()
+    ).run();
+
+    const candidateId = r.meta.last_row_id;
+    const appCode = generateApplicationCode(candidateId);
+    await env.DB.prepare('UPDATE candidates SET application_code = ? WHERE id = ?').bind(appCode, candidateId).run();
+
+    let emailResult = null;
+    if (b.send_auto_email && b.email) {
+      const created = await env.DB.prepare('SELECT * FROM candidates WHERE id = ?').bind(candidateId).first();
+      emailResult = await dispatchRecruitmentEvent(env, {
+        eventType: 'candidate.applied',
+        candidate: created,
+        actor: me,
+        fetchImpl,
+      });
+    }
+
+    if (typeof broadcastAppEvent === 'function') {
+      await broadcastAppEvent(env, { type: 'recruitment:updated', candidate_id: candidateId }).catch(() => {});
+    }
+
+    return json({ ok: true, id: candidateId, application_code: appCode, email_result: emailResult });
+  }
+
+  // ── CANDIDATE UPDATE / DELETE ────────────────────────────────────────────
+  const candMatch = path.match(/^\/api\/candidates\/(\d+)$/);
+  if (candMatch) {
+    const id = parseInt(candMatch[1], 10);
+    const existing = await env.DB.prepare('SELECT * FROM candidates WHERE id = ?').bind(id).first();
+    if (!existing) return json({ error: 'Không tìm thấy ứng viên' }, 404);
+    if (!fullAccess && !sameDepartment(existing.department, me.department)) {
+      return json({ error: 'Bạn chỉ có quyền thao tác với ứng viên thuộc phòng ban của mình' }, 403);
+    }
+
+    if (request.method === 'PUT') {
+      const previousStage = existing.stage;
+      const b = await request.json();
+      const cols = [
+        'name', 'position', 'department', 'apply_date', 'source', 'stage',
+        'notes', 'email', 'phone', 'cv_url', 'expected_salary', 'experience_years', 'interview_at',
+      ];
+      const setStrs = [];
+      const vals = [];
+      for (const c of cols) {
+        if (b[c] !== undefined) {
+          if (c === 'department' && !fullAccess) continue;
+          setStrs.push(`${c}=?`);
+          vals.push(b[c]);
+        }
+      }
+      if (b.department_id !== undefined && fullAccess) {
+        setStrs.push('department_id=?');
+        vals.push(b.department_id || null);
+      }
+      if (!setStrs.length) return json({ error: 'Không có dữ liệu' }, 400);
+      vals.push(id);
+      await env.DB.prepare(`UPDATE candidates SET ${setStrs.join(',')} WHERE id = ?`).bind(...vals).run();
+
+      const updated = await env.DB.prepare('SELECT * FROM candidates WHERE id = ?').bind(id).first();
+      let emailResult = null;
+      const stageChanged = b.stage && b.stage !== previousStage;
+      const mappedEvent = stageChanged ? mapStageToEventType(b.stage) : null;
+      if (mappedEvent && b.send_stage_email !== false && updated?.email) {
+        emailResult = await dispatchRecruitmentEvent(env, {
+          eventType: mappedEvent,
+          candidate: updated,
+          actor: me,
+          fetchImpl,
+        });
+      }
+
+      if (typeof broadcastAppEvent === 'function') {
+        await broadcastAppEvent(env, { type: 'recruitment:updated', candidate_id: id }).catch(() => {});
+      }
+
+      return json({ ok: true, candidate: updated, email_result: emailResult });
+    }
+
+    if (request.method === 'DELETE') {
+      if (!fullAccess) {
+        return json({ error: 'Chỉ Admin / HCNS / Ban Giám Đốc mới có quyền xóa hồ sơ ứng viên' }, 403);
+      }
+      await env.DB.prepare('DELETE FROM candidates WHERE id = ?').bind(id).run();
+      await recordAuditEvent(env, {
+        actor_id: me.id,
+        actor_name: me.full_name,
+        actor_role: me.role,
+        action: 'recruitment.candidate.delete',
+        module: 'recruitment',
+        entity_type: 'candidate',
+        entity_id: String(id),
+        summary: `Xóa hồ sơ ứng viên ${existing.name} (${existing.application_code || '#' + id})`,
+      }).catch(() => {});
+      return json({ ok: true });
+    }
+  }
+
+  // ── RESEND EMAIL FOR CANDIDATE ───────────────────────────────────────────
+  const resendMatch = path.match(/^\/api\/candidates\/(\d+)\/resend-email$/);
+  if (resendMatch && request.method === 'POST') {
+    const id = parseInt(resendMatch[1], 10);
+    const candidate = await env.DB.prepare('SELECT * FROM candidates WHERE id = ?').bind(id).first();
+    if (!candidate) return json({ error: 'Không tìm thấy ứng viên' }, 404);
+    if (!fullAccess && !sameDepartment(candidate.department, me.department)) {
+      return json({ error: 'Không có quyền gửi email cho ứng viên phòng ban khác' }, 403);
+    }
+    const b = await request.json().catch(() => ({}));
+    const eventType = b.event_type || mapStageToEventType(candidate.stage) || 'candidate.applied';
+    const result = await dispatchRecruitmentEvent(env, {
+      eventType,
+      candidate,
+      actor: me,
+      forceSend: true,
+      fetchImpl,
+    });
+    return json(result, result.ok ? 200 : 502);
+  }
+
+  // ── CANDIDATE CV DOWNLOAD / UPLOAD ───────────────────────────────────────
+  const candCvMatch = path.match(/^\/api\/candidates\/(\d+)\/cv$/);
+  if (candCvMatch) {
+    const candidateId = parseInt(candCvMatch[1], 10);
+    const candidate = await env.DB.prepare('SELECT * FROM candidates WHERE id = ?').bind(candidateId).first();
+    if (!candidate) return json({ error: 'Không tìm thấy ứng viên' }, 404);
+    if (!fullAccess && !sameDepartment(candidate.department, me.department)) {
+      return json({ error: 'Không có quyền xem CV ứng viên phòng ban khác' }, 403);
+    }
+    if (!env.HR_DOCUMENTS) return json({ error: 'Lưu trữ tệp R2 chưa được cấu hình. Hãy dùng Link CV.' }, 503);
+    if (request.method === 'GET') {
+      if (!candidate.cv_storage_key) return json({ error: 'Ứng viên chưa có tệp CV' }, 404);
+      const object = await env.HR_DOCUMENTS.get(candidate.cv_storage_key);
+      if (!object) return json({ error: 'Không tìm thấy tệp CV' }, 404);
+      const headers = new Headers();
+      headers.set('Content-Type', candidate.cv_content_type || 'application/octet-stream');
+      headers.set(
+        'Content-Disposition',
+        `${url.searchParams.get('disposition') === 'attachment' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(candidate.cv_original_filename || 'CV-ung-vien')}`
+      );
+      return new Response(object.body, { headers });
+    }
+    if (request.method === 'POST') {
+      const form = await request.formData();
+      const file = form.get('file');
+      if (!file || typeof file.arrayBuffer !== 'function') return json({ error: 'Vui lòng chọn tệp CV' }, 400);
+      const contentType = String(file.type || 'application/octet-stream').toLowerCase();
+      const allowedTypes = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
+      const fileName = String(file.name || 'CV-ung-vien').trim();
+      const ext = fileName.toLowerCase().split('.').pop();
+      if (!allowedTypes.includes(contentType) && !['pdf', 'doc', 'docx'].includes(ext)) {
+        return json({ error: 'CV chỉ nhận định dạng PDF, DOC hoặc DOCX' }, 400);
+      }
+      if (!Number.isFinite(file.size) || file.size < 1 || file.size > 10 * 1024 * 1024) {
+        return json({ error: 'CV không được vượt quá 10 MB' }, 400);
+      }
+      const bytes = await file.arrayBuffer();
+      const storageKey = `candidates/${candidateId}/cv-${crypto.randomUUID()}`;
+      await env.HR_DOCUMENTS.put(storageKey, bytes, {
+        httpMetadata: { contentType, cacheControl: 'private, no-store' },
+        customMetadata: { candidate_id: String(candidateId), uploaded_by: String(me.id) },
+      });
+      if (candidate.cv_storage_key) await env.HR_DOCUMENTS.delete(candidate.cv_storage_key);
+      await env.DB.prepare('UPDATE candidates SET cv_storage_key=?,cv_original_filename=?,cv_content_type=?,cv_byte_size=? WHERE id=?')
+        .bind(storageKey, fileName, contentType, file.size, candidateId).run();
+      return json({ ok: true, original_filename: fileName, byte_size: file.size });
+    }
+    return json({ error: 'Phương thức không được hỗ trợ' }, 405);
+  }
+
+  // ── JOB OPENINGS MANAGEMENT ──────────────────────────────────────────────
+  if (path === '/api/recruitment/jobs' && request.method === 'GET') {
+    const { results } = await env.DB.prepare('SELECT * FROM job_openings ORDER BY id DESC').all();
+    return json({ jobs: results || [] });
+  }
+
+  if (path === '/api/recruitment/jobs' && request.method === 'POST') {
+    if (!fullAccess) return json({ error: 'Chỉ Admin / HCNS / BGD mới có quyền tạo tin tuyển dụng' }, 403);
+    const b = await request.json();
+    const title = String(b.title || '').trim();
+    if (!title) return json({ error: 'Vui lòng nhập tên vị trí tuyển dụng' }, 400);
+    let slug = slugifyJobTitle(b.slug || title);
+    const dup = await env.DB.prepare('SELECT id FROM job_openings WHERE slug = ?').bind(slug).first();
+    if (dup) slug = `${slug}-${Date.now().toString(36).slice(-4)}`;
+
+    const res = await env.DB.prepare(`
+      INSERT INTO job_openings (slug, title, department, location, employment_type, salary_range, description, requirements, status, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      slug,
+      title,
+      String(b.department || 'Marketing').trim(),
+      String(b.location || 'TP. Hồ Chí Minh').trim(),
+      String(b.employment_type || 'Toàn thời gian').trim(),
+      String(b.salary_range || 'Thỏa thuận').trim(),
+      String(b.description || '').trim(),
+      String(b.requirements || '').trim(),
+      b.status === 'closed' ? 'closed' : 'open',
+      me.id
+    ).run();
+
+    return json({ ok: true, id: res.meta.last_row_id, slug }, 201);
+  }
+
+  const jobMatch = path.match(/^\/api\/recruitment\/jobs\/(\d+)$/);
+  if (jobMatch) {
+    if (!fullAccess) return json({ error: 'Chỉ Admin / HCNS / BGD mới có quyền quản lý tin tuyển dụng' }, 403);
+    const jobId = parseInt(jobMatch[1], 10);
+    if (request.method === 'PUT') {
+      const b = await request.json();
+      const cols = ['title', 'department', 'location', 'employment_type', 'salary_range', 'description', 'requirements', 'status'];
+      const sets = [];
+      const vals = [];
+      for (const c of cols) {
+        if (b[c] !== undefined) {
+          sets.push(`${c}=?`);
+          vals.push(String(b[c]).trim());
+        }
+      }
+      if (!sets.length) return json({ error: 'Không có dữ liệu cập nhật' }, 400);
+      sets.push("updated_at=datetime('now','localtime')");
+      vals.push(jobId);
+      await env.DB.prepare(`UPDATE job_openings SET ${sets.join(',')} WHERE id = ?`).bind(...vals).run();
+      return json({ ok: true });
+    }
+    if (request.method === 'DELETE') {
+      await env.DB.prepare('DELETE FROM job_openings WHERE id = ?').bind(jobId).run();
+      return json({ ok: true });
+    }
+  }
+
+  // ── AUTOMATION SETTINGS & TEST (Admin / HCNS / BGD Only) ─────────────────
+  if (path === '/api/recruitment/automation' && request.method === 'GET') {
+    if (!fullAccess) return json({ error: 'Chỉ Admin / HCNS / BGD mới có quyền xem cấu hình Automation' }, 403);
+    const settings = await getAutomationSettings(env);
+    return json({
+      settings: {
+        ...settings,
+        has_webhook_secret: Boolean(settings.webhook_secret),
+        webhook_secret_masked: maskSecret(settings.webhook_secret),
+        webhook_secret: '',
+        has_resend_api_key: Boolean(settings.resend_api_key),
+        resend_api_key_masked: maskSecret(settings.resend_api_key),
+        resend_api_key: '',
+      },
+    });
+  }
+
+  if (path === '/api/recruitment/automation' && request.method === 'PUT') {
+    if (!fullAccess) return json({ error: 'Chỉ Admin / HCNS / BGD mới có quyền cấu hình Automation' }, 403);
+    const current = await getAutomationSettings(env);
+    const b = await request.json();
+
+    const provider = ['n8n_webhook', 'apps_script_gmail', 'resend', 'disabled'].includes(b.provider)
+      ? b.provider
+      : current.provider;
+    const webhookUrl = b.webhook_url !== undefined ? String(b.webhook_url || '').trim() : current.webhook_url;
+    if (webhookUrl && !isValidHttpUrl(webhookUrl)) {
+      return json({ error: 'Webhook URL phải bắt đầu bằng http:// hoặc https://' }, 400);
+    }
+
+    const webhookSecret = b.clear_webhook_secret
+      ? ''
+      : (b.webhook_secret && String(b.webhook_secret).trim() !== '' ? String(b.webhook_secret).trim() : current.webhook_secret);
+    const resendApiKey = b.clear_resend_api_key
+      ? ''
+      : (b.resend_api_key && String(b.resend_api_key).trim() !== '' ? String(b.resend_api_key).trim() : current.resend_api_key);
+
+    await env.DB.prepare(`
+      UPDATE recruitment_automation_settings SET
+        provider = ?, webhook_url = ?, webhook_secret = ?, resend_api_key = ?,
+        sender_name = ?, sender_email = ?, reply_to_email = ?,
+        auto_reply_enabled = ?, auto_stage_email_enabled = ?,
+        subject_applied = ?, body_applied = ?,
+        subject_interview = ?, body_interview = ?,
+        subject_offer = ?, body_offer = ?,
+        subject_rejected = ?, body_rejected = ?,
+        updated_by = ?, updated_at = datetime('now','localtime')
+      WHERE id = 1
+    `).bind(
+      provider,
+      webhookUrl,
+      webhookSecret,
+      resendApiKey,
+      String(b.sender_name ?? current.sender_name).trim(),
+      String(b.sender_email ?? current.sender_email).trim(),
+      String(b.reply_to_email ?? current.reply_to_email).trim(),
+      b.auto_reply_enabled !== undefined ? (b.auto_reply_enabled ? 1 : 0) : current.auto_reply_enabled,
+      b.auto_stage_email_enabled !== undefined ? (b.auto_stage_email_enabled ? 1 : 0) : current.auto_stage_email_enabled,
+      String(b.subject_applied ?? current.subject_applied),
+      String(b.body_applied ?? current.body_applied),
+      String(b.subject_interview ?? current.subject_interview),
+      String(b.body_interview ?? current.body_interview),
+      String(b.subject_offer ?? current.subject_offer),
+      String(b.body_offer ?? current.body_offer),
+      String(b.subject_rejected ?? current.subject_rejected),
+      String(b.body_rejected ?? current.body_rejected),
+      me.id
+    ).run();
+
+    await recordAuditEvent(env, {
+      actor_id: me.id,
+      actor_name: me.full_name,
+      actor_role: me.role,
+      action: 'recruitment.automation.update',
+      module: 'recruitment',
+      entity_type: 'recruitment_automation_settings',
+      entity_id: '1',
+      summary: `Cập nhật cấu hình Gmail/n8n Tuyển dụng (provider: ${provider})`,
+    }).catch(() => {});
+
+    return json({ ok: true });
+  }
+
+  if (path === '/api/recruitment/automation/test' && request.method === 'POST') {
+    if (!fullAccess) return json({ error: 'Chỉ Admin / HCNS / BGD mới có quyền gửi thử email' }, 403);
+    const b = await request.json().catch(() => ({}));
+    const recipient = String(b.recipient_email || me.email || '').trim();
+    if (!recipient || !isValidEmail(recipient)) {
+      return json({ error: 'Vui lòng nhập email nhận thư thử hợp lệ' }, 400);
+    }
+
+    const result = await dispatchRecruitmentEvent(env, {
+      eventType: b.event_type || 'candidate.applied',
+      candidate: {
+        id: null,
+        application_code: 'APP-TEST-0001',
+        name: b.candidate_name || 'Nguyễn Văn A (Thử nghiệm)',
+        email: recipient,
+        phone: '0901234567',
+        position: 'Chuyên viên Performance Marketing',
+        department: 'Phòng Marketing',
+        stage: 'received',
+        interview_at: '09:30 Thứ Năm, tuần tới',
+        notes: 'Email kiểm thử kết nối tự động từ NetViet HR Marketing Pro',
+      },
+      actor: me,
+      forceSend: true,
+      fetchImpl,
+    });
+
+    return json(result, result.ok ? 200 : 502);
+  }
+
+  if (path === '/api/recruitment/logs' && request.method === 'GET') {
+    if (!fullAccess) return json({ error: 'Chỉ Admin / HCNS / BGD mới có quyền xem lịch sử gửi Gmail' }, 403);
+    const limit = Math.min(100, Math.max(10, parseInt(url.searchParams.get('limit') || '50', 10)));
+    const { results } = await env.DB.prepare(
+      'SELECT * FROM recruitment_delivery_logs ORDER BY id DESC LIMIT ?'
+    ).bind(limit).all();
+    return json({ logs: results || [] });
+  }
+
+  return null;
+}

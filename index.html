@@ -84,8 +84,15 @@
       <div id="login-error" class="login-error hidden"></div>
       <button id="login-btn" type="submit" class="btn-primary w-full" style="margin-top:4px;">Đăng nhập</button>
     </form>
+    <div style="margin-top:16px;padding-top:14px;border-top:1px solid #e2e8f0;text-align:center;font-size:13px;color:#64748b;">
+      Bạn đang tìm cơ hội nghề nghiệp?
+      <a href="#/apply" style="color:#EE4D2D;font-weight:600;text-decoration:none;margin-left:4px;">Ứng tuyển ngay &rarr;</a>
+    </div>
   </div>
 </div>
+
+<!-- ═══════════════════ PUBLIC RECRUITMENT PORTAL ═══════════════════ -->
+<div id="public-apply-screen" class="hidden"></div>
 
 <!-- ═══════════════════ APP SHELL ═══════════════════ -->
 <div id="app" class="hidden">
@@ -158,6 +165,9 @@
         <div class="nav-section-label">Quản lý công ty</div>
         <a href="#/users" class="nav-item" data-nav="users">
           <span class="nav-icon" data-icon="users"></span><span>Nhân viên</span>
+        </a>
+        <a href="#/recruitment" class="nav-item hidden" data-nav="recruitment" id="recruitment-nav-item">
+          <span class="nav-icon" data-icon="userPlus"></span><span>Tuyển dụng</span>
         </a>
         <a href="#/payroll" class="nav-item" data-nav="payroll">
           <span class="nav-icon" data-icon="banknote"></span><span>Bảng lương</span>

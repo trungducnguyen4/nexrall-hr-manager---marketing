@@ -51,6 +51,21 @@ export function canAccessAuditLogs(user) {
   return false;
 }
 
+export function canManageAllRecruitment(user) {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  if (isBgdDepartment(user.department)) return true;
+  if (isHcnsDepartment(user.department)) return true;
+  return false;
+}
+
+export function canAccessRecruitment(user) {
+  if (!user) return false;
+  if (canManageAllRecruitment(user)) return true;
+  if (user.role === 'manager') return true;
+  return false;
+}
+
 export function yieldToMain() {
   if (typeof window !== 'undefined' && window.scheduler && typeof window.scheduler.yield === 'function') {
     return window.scheduler.yield();

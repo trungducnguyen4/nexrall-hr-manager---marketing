@@ -1,0 +1,80 @@
+{
+  "name": "NetViet HR — Tuyển dụng Tự động gửi Gmail",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "netviet-recruitment-gmail",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "nv-webhook-trigger",
+      "name": "Webhook NetViet HR",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.body.email.to }}",
+        "subject": "={{ $json.body.email.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.body.email.html }}",
+        "options": {
+          "senderName": "={{ $json.body.email.sender_name || 'Phòng HCNS — NetViet Marketing Pro' }}",
+          "replyTo": "={{ $json.body.email.reply_to || '' }}"
+        }
+      },
+      "id": "nv-gmail-send",
+      "name": "Gmail — Gửi thư xác nhận Ứng viên",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [520, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"ok\": true, \"event\": $('Webhook NetViet HR').item.json.body.event, \"application_code\": $('Webhook NetViet HR').item.json.body.candidate.application_code, \"gmail_message_id\": $json.id || null } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "nv-respond-ok",
+      "name": "Respond 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [800, 300]
+    }
+  ],
+  "connections": {
+    "Webhook NetViet HR": {
+      "main": [
+        [
+          {
+            "node": "Gmail — Gửi thư xác nhận Ứng viên",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail — Gửi thư xác nhận Ứng viên": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

@@ -55,6 +55,10 @@ import {
 } from './server/services/chat.service.js';
 
 import { handleEvaluationRoutes } from './server/controllers/evaluations.controller.js';
+import {
+  handlePublicRecruitmentRoutes,
+  handleRecruitmentRoutes,
+} from './server/controllers/recruitment.controller.js';
 
 import { handlePayrollRoutes } from './server/controllers/payroll.controller.js';
 import {
@@ -2751,6 +2755,15 @@ export async function handle(request, env, ctx) {
 
 
 
+  // ── PUBLIC RECRUITMENT PORTAL (No Auth Required) ────────────────
+  if (path === '/api/public/jobs' || path === '/api/public/apply') {
+    const pubRes = await handlePublicRecruitmentRoutes(request, env, path, ctx, {
+      rateLimit,
+      broadcastAppEvent,
+    });
+    if (pubRes) return pubRes;
+  }
+
   // ── AUTH: LOGIN ──────────────────────────────────────────────────
   if (url.pathname === '/api/auth/login' && request.method === 'POST') {
     return AuthController.login({ env, request, executionCtx: ctx }, rateLimit);
@@ -4197,84 +4210,12 @@ export async function handle(request, env, ctx) {
     return LeaveController.deleteRequest({ env, request, isAdmin, me }, parseInt(leaveMatch[1]), { isHcns, broadcastAppEvent });
   }
 
-  // ── CANDIDATES / RECRUITMENT ──────────────────────────────────────
-  if (path === '/api/candidates' && request.method === 'GET') {
-    const stageFilter = url.searchParams.get('stage') || '';
-    let q = 'SELECT * FROM candidates ORDER BY id DESC';
-    const params = [];
-    if (stageFilter) { q = 'SELECT * FROM candidates WHERE stage=? ORDER BY id DESC'; params.push(stageFilter); }
-    const { results } = await env.DB.prepare(q).bind(...params).all();
-    return json({ candidates: results });
-  }
-  if (path === '/api/candidates' && request.method === 'POST') {
-    if (!isAdmin && !isManager && !isHcns(me)) return json({ error: 'Không có quyền quản lý ứng viên' }, 403);
-    const b = await request.json();
-    if (!b.name) return json({ error: 'Thiếu tên ứng viên' }, 400);
-    const dept = b.department || b.department_id || '';
-    const r = await env.DB.prepare(
-      'INSERT INTO candidates (user_id,name,position,department,department_id,apply_date,source,stage,notes,email,phone) VALUES (?,?,?,?,?,?,?,?,?,?,?)'
-    ).bind(env.USER_ID || me?.id, b.name, b.position||'', dept, b.department_id||null, b.apply_date||null, b.source||'Khác', b.stage||'received', b.notes||'', b.email||'', b.phone||'').run();
-    return json({ ok: true, id: r.meta.last_row_id });
-  }
-  const candMatch = path.match(/^\/api\/candidates\/(\d+)$/);
-  if (candMatch) {
-    const id = parseInt(candMatch[1]);
-    if (request.method === 'PUT') {
-      if (!isAdmin && !isManager && !isHcns(me)) return json({ error: 'Không có quyền chỉnh sửa ứng viên' }, 403);
-      const b = await request.json();
-      // Flexible update
-      const cols = ['name','position','department','apply_date','source','stage','notes','email','phone'];
-      const setStrs = []; const vals = [];
-      for (const c of cols) {
-        if (b[c] !== undefined) { setStrs.push(c + '=?'); vals.push(b[c]); }
-      }
-      if (b.department_id !== undefined) { setStrs.push('department_id=?'); vals.push(b.department_id||null); }
-      if (!setStrs.length) return json({ error: 'Không có dữ liệu' }, 400);
-      vals.push(id);
-      await env.DB.prepare(`UPDATE candidates SET ${setStrs.join(',')} WHERE id=?`).bind(...vals).run();
-      return json({ ok: true });
-    }
-    if (request.method === 'DELETE') {
-      if (!isAdmin && !isManager && !isHcns(me)) return json({ error: 'Không có quyền xóa ứng viên' }, 403);
-      await env.DB.prepare('DELETE FROM candidates WHERE id=?').bind(id).run();
-      return json({ ok: true });
-    }
-  }
-
-  const candCvMatch = path.match(/^\/api\/candidates\/(\d+)\/cv$/);
-  if (candCvMatch) {
-    const candidateId = parseInt(candCvMatch[1], 10);
-    const candidate = await env.DB.prepare('SELECT * FROM candidates WHERE id=?').bind(candidateId).first();
-    if (!candidate) return json({ error: 'Không tìm thấy ứng viên' }, 404);
-    if (!env.HR_DOCUMENTS) return json({ error: 'Lưu trữ hồ sơ chưa được cấu hình' }, 503);
-    if (request.method === 'GET') {
-      if (!candidate.cv_storage_key) return json({ error: 'Ứng viên chưa có CV' }, 404);
-      const object = await env.HR_DOCUMENTS.get(candidate.cv_storage_key);
-      if (!object) return json({ error: 'Không tìm thấy tệp CV' }, 404);
-      const headers = new Headers();
-      headers.set('Content-Type', candidate.cv_content_type || 'application/octet-stream');
-      headers.set('Content-Disposition', `${url.searchParams.get('disposition') === 'attachment' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(candidate.cv_original_filename || 'CV-ung-vien')}`);
-      return new Response(object.body, { headers });
-    }
-    if (request.method === 'POST') {
-      const form = await request.formData();
-      const file = form.get('file');
-      if (!file || typeof file.arrayBuffer !== 'function') return json({ error: 'Vui lòng chọn tệp CV' }, 400);
-      const contentType = String(file.type || 'application/octet-stream').toLowerCase();
-      const allowedTypes = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
-      const fileName = String(file.name || 'CV-ung-vien').trim();
-      const ext = fileName.toLowerCase().split('.').pop();
-      if (!allowedTypes.includes(contentType) && !['pdf','doc','docx'].includes(ext)) return json({ error: 'CV chỉ nhận định dạng PDF, DOC hoặc DOCX' }, 400);
-      if (!Number.isFinite(file.size) || file.size < 1 || file.size > 10 * 1024 * 1024) return json({ error: 'CV không được vượt quá 10 MB' }, 400);
-      const bytes = await file.arrayBuffer();
-      const storageKey = `candidates/${candidateId}/cv-${crypto.randomUUID()}`;
-      await env.HR_DOCUMENTS.put(storageKey, bytes, { httpMetadata: { contentType, cacheControl: 'private, no-store' }, customMetadata: { candidate_id: String(candidateId), uploaded_by: String(me.id) } });
-      if (candidate.cv_storage_key) await env.HR_DOCUMENTS.delete(candidate.cv_storage_key);
-      await env.DB.prepare('UPDATE candidates SET cv_storage_key=?,cv_original_filename=?,cv_content_type=?,cv_byte_size=? WHERE id=?')
-        .bind(storageKey, fileName, contentType, file.size, candidateId).run();
-      return json({ ok: true, original_filename: fileName, byte_size: file.size });
-    }
-    return json({ error: 'Phương thức không được hỗ trợ' }, 405);
+  // ── CANDIDATES / RECRUITMENT & GMAIL AUTOMATION ──────────────────
+  if (path === '/api/candidates' || path.startsWith('/api/candidates/') || path.startsWith('/api/recruitment/')) {
+    const recRes = await handleRecruitmentRoutes(request, env, me, path, url, {
+      broadcastAppEvent,
+    });
+    if (recRes) return recRes;
   }
 
   // ── PAYROLL ───────────────────────────────────────────────────────

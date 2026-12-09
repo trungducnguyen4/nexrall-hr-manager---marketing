@@ -1,0 +1,518 @@
+// ════════════════════════════════════════════════════════════════════════════
+//  Recruitment Automation & Gmail/n8n Dispatcher Service
+// ════════════════════════════════════════════════════════════════════════════
+import { recordAuditEvent } from './audit-log.service.js';
+
+const STAGE_LABELS = {
+  received: 'Mới tiếp nhận',
+  screening: 'Sàng lọc hồ sơ',
+  interview1: 'Phỏng vấn vòng 1',
+  interview2: 'Phỏng vấn vòng 2',
+  offer: 'Đề xuất nhận việc (Offer)',
+  hired: 'Đã tuyển dụng',
+  rejected: 'Từ chối',
+};
+
+const DEFAULT_SETTINGS = {
+  provider: 'n8n_webhook',
+  webhook_url: '',
+  webhook_secret: '',
+  resend_api_key: '',
+  sender_name: 'Phòng HCNS — NetViet Marketing Pro',
+  sender_email: '',
+  reply_to_email: '',
+  auto_reply_enabled: 1,
+  auto_stage_email_enabled: 1,
+  subject_applied: '[{{company_name}}] Xác nhận đã tiếp nhận hồ sơ ứng tuyển {{position}} ({{application_code}})',
+  body_applied:
+    'Chào {{name}},\n\nCảm ơn bạn đã quan tâm và nộp hồ sơ ứng tuyển vị trí {{position}} ({{department}}) tại {{company_name}}.\n\n• Mã hồ sơ của bạn: {{application_code}}\n• Trạng thái hiện tại: Mới tiếp nhận\n\nBộ phận Tuyển dụng (HCNS) sẽ xem xét hồ sơ của bạn trong vòng 2–3 ngày làm việc và liên hệ lại qua email hoặc số điện thoại này nếu phù hợp.\n\nTrân trọng,\n{{sender_name}}',
+  subject_interview: '[{{company_name}}] Thư mời phỏng vấn vị trí {{position}} ({{application_code}})',
+  body_interview:
+    'Chào {{name}},\n\nChúc mừng hồ sơ ({{application_code}}) của bạn đã vượt qua vòng sàng lọc cho vị trí {{position}} tại {{company_name}}.\n\n• Lịch phỏng vấn dự kiến: {{interview_at}}\n• Ghi chú từ HCNS: {{notes}}\n\nVui lòng phản hồi lại email này để xác nhận tham gia buổi phỏng vấn.\n\nTrân trọng,\n{{sender_name}}',
+  subject_offer: '[{{company_name}}] Thư mời nhận việc (Offer Letter) — {{position}}',
+  body_offer:
+    'Chào {{name}},\n\nChúc mừng bạn đã vượt qua các vòng phỏng vấn! {{company_name}} trân trọng gửi tới bạn Đề nghị nhận việc cho vị trí {{position}} ({{department}}).\n\n• Mã hồ sơ: {{application_code}}\n• Ghi chú chi tiết: {{notes}}\n\nPhòng HCNS sẽ liên hệ trực tiếp để trao đổi chi tiết về ngày nhận việc và chế độ đãi ngộ.\n\nTrân trọng,\n{{sender_name}}',
+  subject_rejected: '[{{company_name}}] Phản hồi hồ sơ ứng tuyển vị trí {{position}}',
+  body_rejected:
+    'Chào {{name}},\n\nCảm ơn bạn đã dành thời gian ứng tuyển vị trí {{position}} tại {{company_name}}.\n\nSau khi cân nhắc kỹ lưỡng, rất tiếc ở thời điểm hiện tại hồ sơ của bạn chưa thật sự phù hợp với yêu cầu của vị trí này. Chúng tôi xin phép lưu lại hồ sơ ({{application_code}}) để liên hệ ngay khi có cơ hội phù hợp hơn.\n\nChúc bạn nhiều sức khỏe và sớm tìm được công việc ưng ý!\n\nTrân trọng,\n{{sender_name}}',
+};
+
+const DEFAULT_JOBS = [
+  {
+    slug: 'performance-marketing-specialist',
+    title: 'Chuyên viên Performance Marketing (Facebook / TikTok Ads)',
+    department: 'Phòng Marketing',
+    location: 'TP. Hồ Chí Minh (Văn phòng)',
+    employment_type: 'Toàn thời gian',
+    salary_range: '15 – 25 triệu + Thưởng KPI',
+    description:
+      'Lập kế hoạch, triển khai và tối ưu ngân sách quảng cáo đa kênh (Meta, TikTok, Google) cho các chiến dịch tăng trưởng của NetViet và khách hàng đối tác.',
+    requirements:
+      '- Tối thiểu 1 năm kinh nghiệm chạy quảng cáo chuyển đổi.\n- Thành thạo đọc chỉ số ROAS, CPA, CTR và lập báo cáo.\n- Tư duy dữ liệu tốt, chủ động tối ưu nội dung cùng team Creative.',
+  },
+  {
+    slug: 'content-creator-video-editor',
+    title: 'Content Creator & Short-form Video Editor',
+    department: 'Phòng Sản xuất Nội dung',
+    location: 'TP. Hồ Chí Minh (Hybrid)',
+    employment_type: 'Toàn thời gian',
+    salary_range: '12 – 18 triệu + Thưởng dự án',
+    description:
+      'Lên ý tưởng kịch bản, quay dựng video ngắn (TikTok, Reels, Shorts) và biên tập nội dung truyền thông sáng tạo cho các nhãn hàng.',
+    requirements:
+      '- Thành thạo CapCut PC / Premiere Pro / After Effects cơ bản.\n- Bắt trend nhanh, có gu thẩm mỹ hiện đại và portfolio thực tế.\n- Có tinh thần phối hợp nhóm và đảm bảo đúng deadline.',
+  },
+  {
+    slug: 'hr-admin-executive',
+    title: 'Chuyên viên Hành chính Nhân sự (HCNS / Tuyển dụng)',
+    department: 'Phòng HCNS',
+    location: 'TP. Hồ Chí Minh (Văn phòng)',
+    employment_type: 'Toàn thời gian',
+    salary_range: '11 – 16 triệu + Phụ cấp',
+    description:
+      'Phụ trách đăng tin tuyển dụng, sàng lọc CV, sắp xếp phỏng vấn, hỗ trợ chấm công và chăm lo văn hóa nội bộ cho đội ngũ trẻ trung tại NetViet.',
+    requirements:
+      '- Có kinh nghiệm tuyển dụng hoặc C&B từ 6 tháng trở lên.\n- Giao tiếp khéo léo, cẩn thận với số liệu và thành thạo Excel / Google Workspace.\n- Ưu tiên ứng viên am hiểu công cụ tự động hóa tuyển dụng.',
+  },
+];
+
+let _recruitmentSchemaReady = false;
+
+export function resetRecruitmentSchemaCache() {
+  _recruitmentSchemaReady = false;
+}
+
+export async function ensureRecruitmentSchema(env) {
+  if (_recruitmentSchemaReady || !env?.DB) return;
+
+  // Ensure extra columns on candidates table
+  const alterCols = [
+    'ALTER TABLE candidates ADD COLUMN application_code TEXT',
+    'ALTER TABLE candidates ADD COLUMN cv_url TEXT',
+    'ALTER TABLE candidates ADD COLUMN expected_salary TEXT',
+    'ALTER TABLE candidates ADD COLUMN experience_years TEXT',
+    'ALTER TABLE candidates ADD COLUMN job_opening_id INTEGER',
+    'ALTER TABLE candidates ADD COLUMN interview_at TEXT',
+    "ALTER TABLE candidates ADD COLUMN email_status TEXT DEFAULT 'pending'",
+    "ALTER TABLE candidates ADD COLUMN created_at TEXT DEFAULT (datetime('now','localtime'))",
+  ];
+  for (const sql of alterCols) {
+    try { await env.DB.exec(sql); } catch (_) {}
+  }
+
+  await env.DB.exec(`CREATE TABLE IF NOT EXISTS job_openings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    department TEXT NOT NULL DEFAULT 'Marketing',
+    location TEXT NOT NULL DEFAULT 'TP. Hồ Chí Minh',
+    employment_type TEXT NOT NULL DEFAULT 'Toàn thời gian',
+    salary_range TEXT NOT NULL DEFAULT 'Thỏa thuận',
+    description TEXT DEFAULT '',
+    requirements TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open',
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  )`);
+
+  await env.DB.exec(`CREATE TABLE IF NOT EXISTS recruitment_automation_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    provider TEXT NOT NULL DEFAULT 'n8n_webhook',
+    webhook_url TEXT DEFAULT '',
+    webhook_secret TEXT DEFAULT '',
+    resend_api_key TEXT DEFAULT '',
+    sender_name TEXT NOT NULL DEFAULT 'Phòng HCNS — NetViet Marketing Pro',
+    sender_email TEXT DEFAULT '',
+    reply_to_email TEXT DEFAULT '',
+    auto_reply_enabled INTEGER NOT NULL DEFAULT 1,
+    auto_stage_email_enabled INTEGER NOT NULL DEFAULT 1,
+    subject_applied TEXT NOT NULL DEFAULT '',
+    body_applied TEXT NOT NULL DEFAULT '',
+    subject_interview TEXT NOT NULL DEFAULT '',
+    body_interview TEXT NOT NULL DEFAULT '',
+    subject_offer TEXT NOT NULL DEFAULT '',
+    body_offer TEXT NOT NULL DEFAULT '',
+    subject_rejected TEXT NOT NULL DEFAULT '',
+    body_rejected TEXT NOT NULL DEFAULT '',
+    updated_by INTEGER,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  )`);
+
+  await env.DB.exec(`CREATE TABLE IF NOT EXISTS recruitment_delivery_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    candidate_id INTEGER,
+    application_code TEXT DEFAULT '',
+    event_type TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    recipient_email TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    http_status INTEGER DEFAULT 0,
+    response_preview TEXT DEFAULT '',
+    error_message TEXT DEFAULT '',
+    triggered_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  )`);
+
+  // Seed default automation settings row if missing
+  const existingSettings = await env.DB.prepare('SELECT id FROM recruitment_automation_settings WHERE id = 1').first();
+  if (!existingSettings) {
+    await env.DB.prepare(`
+      INSERT INTO recruitment_automation_settings (
+        id, provider, webhook_url, webhook_secret, resend_api_key, sender_name,
+        sender_email, reply_to_email, auto_reply_enabled, auto_stage_email_enabled,
+        subject_applied, body_applied, subject_interview, body_interview,
+        subject_offer, body_offer, subject_rejected, body_rejected
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      DEFAULT_SETTINGS.provider,
+      DEFAULT_SETTINGS.webhook_url,
+      DEFAULT_SETTINGS.webhook_secret,
+      DEFAULT_SETTINGS.resend_api_key,
+      DEFAULT_SETTINGS.sender_name,
+      DEFAULT_SETTINGS.sender_email,
+      DEFAULT_SETTINGS.reply_to_email,
+      DEFAULT_SETTINGS.auto_reply_enabled,
+      DEFAULT_SETTINGS.auto_stage_email_enabled,
+      DEFAULT_SETTINGS.subject_applied,
+      DEFAULT_SETTINGS.body_applied,
+      DEFAULT_SETTINGS.subject_interview,
+      DEFAULT_SETTINGS.body_interview,
+      DEFAULT_SETTINGS.subject_offer,
+      DEFAULT_SETTINGS.body_offer,
+      DEFAULT_SETTINGS.subject_rejected,
+      DEFAULT_SETTINGS.body_rejected
+    ).run();
+  }
+
+  // Seed default job openings only if empty
+  const jobCount = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM job_openings').first();
+  if (!jobCount || Number(jobCount.cnt || 0) === 0) {
+    for (const job of DEFAULT_JOBS) {
+      try {
+        await env.DB.prepare(`
+          INSERT INTO job_openings (slug, title, department, location, employment_type, salary_range, description, requirements, status)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open')
+        `).bind(
+          job.slug,
+          job.title,
+          job.department,
+          job.location,
+          job.employment_type,
+          job.salary_range,
+          job.description,
+          job.requirements
+        ).run();
+      } catch (_) {}
+    }
+  }
+
+  _recruitmentSchemaReady = true;
+}
+
+export function slugifyJobTitle(title) {
+  const base = String(title || 'vi-tri-tuyen-dung')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  return base || `job-${Date.now()}`;
+}
+
+export function generateApplicationCode(candidateId) {
+  const year = new Date().getFullYear();
+  const padded = String(candidateId || 0).padStart(4, '0');
+  return `APP-${year}-${padded}`;
+}
+
+export function renderEmailTemplate(template, vars = {}) {
+  return String(template || '').replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key) => {
+    const val = vars[key];
+    return val !== undefined && val !== null && String(val).trim() !== '' ? String(val) : '—';
+  });
+}
+
+function escapeHtml(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function buildHtmlEmail({ subject, textBody, companyName, applicationCode }) {
+  const paragraphs = String(textBody || '')
+    .split(/\n{2,}/)
+    .map(p => `<p style="margin:0 0 14px;line-height:1.65;color:#1e293b;font-size:15px;">${escapeHtml(p).replace(/\n/g, '<br/>')}</p>`)
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="vi">
+<head><meta charset="utf-8"><title>${escapeHtml(subject)}</title></head>
+<body style="margin:0;padding:24px;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:14px;border:1px solid #e2e8f0;overflow:hidden;">
+    <div style="background:#EE4D2D;padding:20px 28px;color:#ffffff;">
+      <div style="font-size:18px;font-weight:700;letter-spacing:-0.01em;">${escapeHtml(companyName || 'NetViet Marketing Pro')}</div>
+      <div style="font-size:12px;opacity:0.9;margin-top:4px;">Hệ thống Tuyển dụng &amp; Quản trị Nhân sự</div>
+    </div>
+    <div style="padding:28px;">
+      ${applicationCode ? `<div style="display:inline-block;padding:4px 10px;border-radius:999px;background:#FFF3F0;color:#EE4D2D;font-size:12px;font-weight:700;margin-bottom:16px;">Mã hồ sơ: ${escapeHtml(applicationCode)}</div>` : ''}
+      ${paragraphs}
+    </div>
+    <div style="padding:16px 28px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">
+      Email này được gửi tự động từ hệ thống Tuyển dụng ${escapeHtml(companyName || 'NetViet Marketing Pro')}.
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+export async function signWebhookPayload(secret, payloadText) {
+  if (!secret) return '';
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(payloadText));
+  return Array.from(new Uint8Array(sigBuf))
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export async function getAutomationSettings(env) {
+  await ensureRecruitmentSchema(env);
+  const row = await env.DB.prepare('SELECT * FROM recruitment_automation_settings WHERE id = 1').first();
+  return { ...DEFAULT_SETTINGS, ...(row || {}) };
+}
+
+async function getCompanyName(env) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_settings WHERE key = 'company_name'").first();
+    if (row?.value) return String(row.value).trim();
+  } catch (_) {}
+  return 'NetViet Marketing Pro';
+}
+
+export function mapStageToEventType(stage) {
+  if (stage === 'interview1' || stage === 'interview2') return 'candidate.interview';
+  if (stage === 'offer') return 'candidate.offer';
+  if (stage === 'rejected') return 'candidate.rejected';
+  return null;
+}
+
+export async function dispatchRecruitmentEvent(env, {
+  eventType,
+  candidate,
+  jobOpening = null,
+  actor = null,
+  forceSend = false,
+  fetchImpl = fetch,
+}) {
+  await ensureRecruitmentSchema(env);
+  const settings = await getAutomationSettings(env);
+  const companyName = await getCompanyName(env);
+  const recipientEmail = String(candidate?.email || '').trim();
+  const appCode = candidate?.application_code || (candidate?.id ? generateApplicationCode(candidate.id) : 'TEST-0001');
+
+  const vars = {
+    name: candidate?.name || 'Ứng viên',
+    email: recipientEmail,
+    phone: candidate?.phone || '',
+    position: candidate?.position || jobOpening?.title || 'Vị trí ứng tuyển',
+    department: candidate?.department || jobOpening?.department || 'NetViet',
+    application_code: appCode,
+    company_name: companyName,
+    sender_name: settings.sender_name || `Phòng HCNS — ${companyName}`,
+    stage_label: STAGE_LABELS[candidate?.stage] || candidate?.stage || 'Mới tiếp nhận',
+    interview_at: candidate?.interview_at || 'Sẽ thông báo cụ thể qua điện thoại/email',
+    notes: candidate?.notes || 'Không có ghi chú thêm',
+  };
+
+  let subjectTpl = settings.subject_applied || DEFAULT_SETTINGS.subject_applied;
+  let bodyTpl = settings.body_applied || DEFAULT_SETTINGS.body_applied;
+  if (eventType === 'candidate.interview') {
+    subjectTpl = settings.subject_interview || DEFAULT_SETTINGS.subject_interview;
+    bodyTpl = settings.body_interview || DEFAULT_SETTINGS.body_interview;
+  } else if (eventType === 'candidate.offer') {
+    subjectTpl = settings.subject_offer || DEFAULT_SETTINGS.subject_offer;
+    bodyTpl = settings.body_offer || DEFAULT_SETTINGS.body_offer;
+  } else if (eventType === 'candidate.rejected') {
+    subjectTpl = settings.subject_rejected || DEFAULT_SETTINGS.subject_rejected;
+    bodyTpl = settings.body_rejected || DEFAULT_SETTINGS.body_rejected;
+  }
+
+  const subject = renderEmailTemplate(subjectTpl, vars);
+  const textBody = renderEmailTemplate(bodyTpl, vars);
+  const htmlBody = buildHtmlEmail({ subject, textBody, companyName, applicationCode: appCode });
+
+  // Check if auto-send is disabled
+  const isApplied = eventType === 'candidate.applied';
+  const enabledByRule = forceSend
+    ? true
+    : (isApplied ? Boolean(settings.auto_reply_enabled) : Boolean(settings.auto_stage_email_enabled));
+
+  let status = 'skipped';
+  let httpStatus = 0;
+  let responsePreview = '';
+  let errorMessage = '';
+
+  if (!recipientEmail) {
+    errorMessage = 'Ứng viên chưa cung cấp địa chỉ email';
+  } else if (!enabledByRule || settings.provider === 'disabled') {
+    errorMessage = 'Tự động gửi Gmail đang tắt trong cấu hình';
+  } else if ((settings.provider === 'n8n_webhook' || settings.provider === 'apps_script_gmail') && !String(settings.webhook_url || '').trim()) {
+    errorMessage = `Chưa cấu hình URL cho ${settings.provider === 'n8n_webhook' ? 'n8n Webhook' : 'Google Apps Script Gmail'}`;
+  } else if (settings.provider === 'resend' && !String(settings.resend_api_key || '').trim()) {
+    errorMessage = 'Chưa cấu hình Resend API Key';
+  } else {
+    try {
+      if (settings.provider === 'n8n_webhook' || settings.provider === 'apps_script_gmail') {
+        const payloadObj = {
+          event: eventType,
+          timestamp: new Date().toISOString(),
+          company: { name: companyName },
+          candidate: {
+            id: candidate?.id || null,
+            application_code: appCode,
+            name: candidate?.name || '',
+            email: recipientEmail,
+            phone: candidate?.phone || '',
+            position: vars.position,
+            department: vars.department,
+            stage: candidate?.stage || 'received',
+            source: candidate?.source || 'Trang tuyển dụng NetViet',
+            cv_url: candidate?.cv_url || '',
+            expected_salary: candidate?.expected_salary || '',
+            experience_years: candidate?.experience_years || '',
+            interview_at: candidate?.interview_at || '',
+            notes: candidate?.notes || '',
+          },
+          email: {
+            to: recipientEmail,
+            subject,
+            text: textBody,
+            html: htmlBody,
+            sender_name: vars.sender_name,
+            reply_to: settings.reply_to_email || '',
+          },
+        };
+        const payloadText = JSON.stringify(payloadObj);
+        const signature = await signWebhookPayload(settings.webhook_secret || '', payloadText);
+        const headers = {
+          'Content-Type': 'application/json',
+          'X-NetViet-Event': eventType,
+        };
+        if (signature) headers['X-NetViet-Signature'] = `sha256=${signature}`;
+
+        const res = await fetchImpl(settings.webhook_url.trim(), {
+          method: 'POST',
+          headers,
+          body: payloadText,
+        });
+        httpStatus = res.status;
+        const rawText = await res.text().catch(() => '');
+        responsePreview = rawText.slice(0, 300);
+        if (res.ok) {
+          status = 'sent';
+        } else {
+          status = 'failed';
+          errorMessage = `Webhook trả lỗi HTTP ${res.status}`;
+        }
+      } else if (settings.provider === 'resend') {
+        const fromAddress = settings.sender_email
+          ? `${vars.sender_name} <${settings.sender_email}>`
+          : `${vars.sender_name} <onboarding@resend.dev>`;
+        const res = await fetchImpl('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${settings.resend_api_key.trim()}`,
+          },
+          body: JSON.stringify({
+            from: fromAddress,
+            to: [recipientEmail],
+            reply_to: settings.reply_to_email || undefined,
+            subject,
+            text: textBody,
+            html: htmlBody,
+          }),
+        });
+        httpStatus = res.status;
+        const rawText = await res.text().catch(() => '');
+        responsePreview = rawText.slice(0, 300);
+        if (res.ok) {
+          status = 'sent';
+        } else {
+          status = 'failed';
+          errorMessage = `Resend API trả lỗi HTTP ${res.status}`;
+        }
+      }
+    } catch (err) {
+      status = 'failed';
+      errorMessage = String(err?.message || err || 'Lỗi kết nối khi gửi email');
+    }
+  }
+
+  // Persist delivery log
+  try {
+    await env.DB.prepare(`
+      INSERT INTO recruitment_delivery_logs (
+        candidate_id, application_code, event_type, provider, recipient_email,
+        subject, status, http_status, response_preview, error_message, triggered_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      candidate?.id || null,
+      appCode,
+      eventType,
+      settings.provider || 'n8n_webhook',
+      recipientEmail,
+      subject,
+      status,
+      httpStatus,
+      responsePreview,
+      errorMessage,
+      actor?.id || null
+    ).run();
+
+    if (candidate?.id) {
+      await env.DB.prepare('UPDATE candidates SET email_status = ? WHERE id = ?')
+        .bind(status, candidate.id)
+        .run();
+    }
+  } catch (_) {}
+
+  // Record in Enterprise Audit Log if available
+  try {
+    await recordAuditEvent(env, {
+      actor_id: actor?.id || null,
+      actor_name: actor?.full_name || 'Recruitment Automation',
+      actor_role: actor?.role || 'system',
+      action: `recruitment.email.${status}`,
+      module: 'recruitment',
+      entity_type: 'candidate',
+      entity_id: candidate?.id ? String(candidate.id) : appCode,
+      summary: `${status === 'sent' ? 'Đã gửi' : status === 'failed' ? 'Lỗi gửi' : 'Bỏ qua'} Gmail (${eventType}) tới ${recipientEmail || '—'} [${appCode}]`,
+      metadata: { eventType, provider: settings.provider, httpStatus, errorMessage },
+    });
+  } catch (_) {}
+
+  return {
+    ok: status === 'sent',
+    status,
+    http_status: httpStatus,
+    provider: settings.provider,
+    recipient_email: recipientEmail,
+    subject,
+    response_preview: responsePreview,
+    error: errorMessage,
+  };
+}
