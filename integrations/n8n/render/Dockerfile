@@ -1,4 +1,4 @@
-FROM docker.n8n.io/n8nio/n8n:latest
+FROM n8nio/n8n:latest
 
 USER root
 RUN mkdir -p /home/node/.n8n && chmod -R 777 /home/node/.n8n
