@@ -2,6 +2,7 @@
 //  Recruitment Automation & Gmail/n8n Dispatcher Service
 // ════════════════════════════════════════════════════════════════════════════
 import { recordAuditEvent } from './audit-log.service.js';
+import { buildOfferLetterPdfBytes, bytesToBase64, formatVnDateTime, formatOfferSalaryText } from '../lib/offer-pdf.js';
 
 const STAGE_LABELS = {
   received: 'Mới tiếp nhận',
@@ -103,6 +104,7 @@ export async function ensureRecruitmentSchema(env) {
     "ALTER TABLE candidates ADD COLUMN ai_recommendation TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN external_message_id TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN interview_location TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN interview_mode TEXT DEFAULT 'google_meet'",
     "ALTER TABLE candidates ADD COLUMN offer_start_date TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN offer_salary TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN offer_probation TEXT DEFAULT ''",
@@ -505,11 +507,11 @@ export function buildOfferLetterHtml({ candidate, companyName, senderName, reply
 
 export function buildOfferLetterAttachment({ candidate, companyName, senderName, replyToEmail }) {
   const appCode = candidate?.application_code || generateApplicationCode(candidate?.id || 0);
-  const html = buildOfferLetterHtml({ candidate, companyName, senderName, replyToEmail });
+  const pdfBytes = buildOfferLetterPdfBytes({ candidate, companyName, senderName, replyToEmail });
   return {
-    filename: `Thu-Moi-Nhan-Viec-${appCode}.html`,
-    mimeType: 'text/html',
-    content_base64: utf8ToBase64(html),
+    filename: `Thu-Moi-Nhan-Viec-${appCode}.pdf`,
+    mimeType: 'application/pdf',
+    content_base64: bytesToBase64(pdfBytes),
   };
 }
 
@@ -661,6 +663,20 @@ export async function dispatchRecruitmentEvent(env, {
   const appCode = candidate?.application_code || (candidate?.id ? generateApplicationCode(candidate.id) : 'TEST-0001');
 
   // SECURITY: Never expose internal HCNS notes to candidate-facing emails
+  const formattedInterviewAt = formatVnDateTime(candidate?.interview_at) || 'Sẽ thông báo cụ thể qua điện thoại/email';
+  const modeRaw = String(candidate?.interview_mode || '').toLowerCase();
+  const modeLabel = modeRaw === 'offline'
+    ? 'Offline (Tại văn phòng)'
+    : modeRaw === 'zoom'
+      ? 'Online qua Zoom'
+      : modeRaw === 'google_meet' || modeRaw === 'online'
+        ? 'Online qua Google Meet'
+        : '';
+  const locRaw = String(candidate?.interview_location || '').trim();
+  const interviewLocationDisplay = modeLabel
+    ? (locRaw ? `${modeLabel} — ${locRaw}` : modeLabel)
+    : (locRaw || 'Văn phòng NetViet Media (hoặc Google Meet — HCNS sẽ gửi link trước buổi phỏng vấn)');
+
   const vars = {
     name: candidate?.name || 'Ứng viên',
     email: recipientEmail,
@@ -671,12 +687,12 @@ export async function dispatchRecruitmentEvent(env, {
     company_name: companyName,
     sender_name: settings.sender_name || `Phòng HCNS — ${companyName}`,
     stage_label: STAGE_LABELS[candidate?.stage] || candidate?.stage || 'Mới tiếp nhận',
-    interview_at: candidate?.interview_at || 'Sẽ thông báo cụ thể qua điện thoại/email',
-    interview_location: candidate?.interview_location || 'Văn phòng NetViet Media (hoặc Google Meet — HCNS sẽ gửi link trước buổi phỏng vấn)',
-    offer_start_date: candidate?.offer_start_date || 'Theo thỏa thuận cùng Phòng HCNS',
-    offer_salary: candidate?.offer_salary || candidate?.expected_salary || 'Theo thỏa thuận khi phỏng vấn',
-    offer_probation: candidate?.offer_probation || '02 tháng (85% lương chính thức)',
-    offer_deadline: candidate?.offer_deadline || 'Trong vòng 03 ngày làm việc kể từ ngày nhận thư',
+    interview_at: formattedInterviewAt,
+    interview_location: interviewLocationDisplay,
+    offer_start_date: formatVnDateTime(candidate?.offer_start_date) || 'Theo thỏa thuận cùng Phòng HCNS',
+    offer_salary: formatOfferSalaryText(candidate?.offer_salary || candidate?.expected_salary),
+    offer_probation: candidate?.offer_probation || 'Tối đa 60 ngày (85% lương chính thức — Điều 25–26 BLLĐ 2019)',
+    offer_deadline: formatVnDateTime(candidate?.offer_deadline) || 'Trong vòng 03 ngày làm việc kể từ ngày nhận thư',
   };
 
   let subjectTpl = settings.subject_applied || DEFAULT_SETTINGS.subject_applied;
