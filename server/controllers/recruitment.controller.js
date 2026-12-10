@@ -11,6 +11,7 @@ import {
   generateApplicationCode,
   generateInboundApiKey,
   buildCandidateReplyEmail,
+  evaluateSalaryBudget,
   getAutomationSettings,
   mapStageToEventType,
   dispatchRecruitmentEvent,
@@ -197,10 +198,11 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
 
     const candidateId = insertRes.meta.last_row_id;
     const applicationCode = generateApplicationCode(candidateId);
+    const budgetEval = evaluateSalaryBudget(expectedSalary, jobOpening?.salary_range || '', department);
 
-    // Save application_code
-    await env.DB.prepare('UPDATE candidates SET application_code = ? WHERE id = ?')
-      .bind(applicationCode, candidateId)
+    // Save application_code & budget evaluation
+    await env.DB.prepare('UPDATE candidates SET application_code = ?, salary_over_budget = ? WHERE id = ?')
+      .bind(applicationCode, budgetEval.overBudget, candidateId)
       .run();
 
     // Upload CV file to R2 if available
@@ -346,8 +348,12 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
 
     const candidateId = insertRes.meta.last_row_id;
     const applicationCode = generateApplicationCode(candidateId);
-    await env.DB.prepare('UPDATE candidates SET application_code = ? WHERE id = ?')
-      .bind(applicationCode, candidateId)
+    const overBudgetFlag = b.salary_over_budget === true || Number(b.salary_over_budget) === 1
+      ? 1
+      : evaluateSalaryBudget(expectedSalary, '', department).overBudget;
+    const altPos = String(b.alt_position_suggested || '').trim();
+    await env.DB.prepare('UPDATE candidates SET application_code = ?, salary_over_budget = ?, alt_position_suggested = ? WHERE id = ?')
+      .bind(applicationCode, overBudgetFlag, altPos, candidateId)
       .run();
 
     const candidateObj = {
