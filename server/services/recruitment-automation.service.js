@@ -283,9 +283,31 @@ export async function buildCandidateReplyEmail(env, candidate, eventType = 'cand
     notes: candidate?.notes || 'Không có ghi chú thêm',
   };
   const subject = renderEmailTemplate(settings.subject_applied || DEFAULT_SETTINGS.subject_applied, vars);
-  const text = renderEmailTemplate(settings.body_applied || DEFAULT_SETTINGS.body_applied, vars);
-  const html = buildHtmlEmail({ subject, textBody: text, companyName, applicationCode: appCode });
+  const text = renderEmailTemplate(settings.body_applied || DEFAULT_SETTINGS.body_applied, vars).replace(/\*\*/g, '');
+  const html = buildHtmlEmail({ subject, textBody: renderEmailTemplate(settings.body_applied || DEFAULT_SETTINGS.body_applied, vars), companyName, applicationCode: appCode });
   return { to: candidate?.email || '', subject, text, html, sender_name: vars.sender_name };
+}
+
+export async function buildWelcomeOnboardEmail(env, { candidate, employeeCode, defaultPassword = '', loginUrl = 'https://nexrall-hr-demo.netviet-hr-ios.workers.dev' }) {
+  await ensureRecruitmentSchema(env);
+  const settings = await getAutomationSettings(env);
+  const companyName = await getCompanyName(env);
+  const senderName = settings.sender_name || `Phòng HCNS — ${companyName}`;
+  const appCode = candidate?.application_code || generateApplicationCode(candidate?.id || 0);
+  const subject = `[${companyName}] Chào mừng gia nhập & Thông tin tài khoản NetViet HR (${employeeCode})`;
+  const bodyMd =
+    `Chào **${candidate?.name || 'Bạn'}**,\n\n` +
+    `Chào mừng bạn chính thức gia nhập **${companyName}** ở vị trí **${candidate?.position || 'Nhân viên mới'}** (${candidate?.department || 'NetViet'})! Hệ thống đã tự động khởi tạo tài khoản nhân sự nội bộ cho bạn:\n\n` +
+    `• **Đường dẫn đăng nhập:** ${loginUrl}\n` +
+    `• **Mã nhân viên:** ${employeeCode}\n` +
+    `• **Email đăng nhập:** ${candidate?.email || ''}\n` +
+    `• **Mật khẩu mặc định:** ${defaultPassword}\n\n` +
+    `Vì lý do bảo mật, hệ thống sẽ **yêu cầu bạn đổi mật khẩu mới** ngay trong lần đăng nhập đầu tiên.\n\n` +
+    `Hẹn gặp bạn vào ngày nhận việc!\n\n` +
+    `Trân trọng,\n**${senderName}**`;
+  const text = bodyMd.replace(/\*\*/g, '');
+  const html = buildHtmlEmail({ subject, textBody: bodyMd, companyName, applicationCode: appCode });
+  return { to: candidate?.email || '', subject, text, html, sender_name: senderName };
 }
 
 export function generateApplicationCode(candidateId) {

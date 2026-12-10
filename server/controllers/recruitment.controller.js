@@ -12,6 +12,7 @@ import {
   generateInboundApiKey,
   buildCandidateReplyEmail,
   previewStageEmail,
+  buildWelcomeOnboardEmail,
   getAutomationSettings,
   mapStageToEventType,
   dispatchRecruitmentEvent,
@@ -443,6 +444,132 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
     }
 
     return json({ ok: true, status: mappedStatus, application_code: appCode || null });
+  }
+
+  // ── AUTO-ONBOARD WHEN CANDIDATE ACCEPTS OFFER VIA GMAIL (Secured by X-NetViet-Inbound-Key) ──
+  if (path === '/api/integrations/n8n/candidates/offer-accepted' && request.method === 'POST') {
+    await ensureRecruitmentSchema(env);
+    const settings = await getAutomationSettings(env);
+    const providedKey = String(
+      request.headers.get('X-NetViet-Inbound-Key') ||
+      request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') ||
+      ''
+    ).trim();
+
+    if (!settings.inbound_api_key || !providedKey || providedKey !== settings.inbound_api_key) {
+      return json({ error: 'Unauthorized: X-NetViet-Inbound-Key không hợp lệ' }, 401);
+    }
+
+    const b = await request.json().catch(() => ({}));
+    const email = String(b.email || '').trim().toLowerCase();
+    const appCodeInput = String(b.application_code || '').trim().toUpperCase();
+    if (!email && !appCodeInput) {
+      return json({ error: 'Cần cung cấp email hoặc application_code của ứng viên' }, 400);
+    }
+
+    let candidate = null;
+    if (appCodeInput) {
+      candidate = await env.DB.prepare('SELECT * FROM candidates WHERE upper(application_code) = ? LIMIT 1')
+        .bind(appCodeInput).first().catch(() => null);
+    }
+    if (!candidate && email) {
+      candidate = await env.DB.prepare(
+        "SELECT * FROM candidates WHERE lower(email) = ? ORDER BY CASE WHEN stage = 'offer' THEN 0 ELSE 1 END, id DESC LIMIT 1"
+      ).bind(email).first().catch(() => null);
+    }
+    if (!candidate) {
+      return json({ error: 'Không tìm thấy hồ sơ ứng viên khớp với email / mã hồ sơ này' }, 404);
+    }
+
+    const candEmail = String(candidate.email || email).trim().toLowerCase();
+    const existingUser = candEmail
+      ? await env.DB.prepare('SELECT id, employee_code, full_name, email, role, department, position FROM users WHERE lower(email) = ? LIMIT 1')
+          .bind(candEmail).first().catch(() => null)
+      : null;
+
+    if (existingUser) {
+      if (candidate.stage !== 'hired') {
+        await env.DB.prepare("UPDATE candidates SET stage = 'hired' WHERE id = ?").bind(candidate.id).run();
+      }
+      const welcomeEmail = await buildWelcomeOnboardEmail(env, {
+        candidate,
+        employeeCode: existingUser.employee_code,
+        defaultPassword: '(Dùng mật khẩu tài khoản hiện có)',
+      });
+      return json({
+        ok: true,
+        already_exists: true,
+        user: existingUser,
+        candidate_id: candidate.id,
+        application_code: candidate.application_code || generateApplicationCode(candidate.id),
+        welcome_email: welcomeEmail,
+      });
+    }
+
+    const yr = String(new Date().getFullYear()).slice(-2);
+    const empCode = `NV${yr}${String(candidate.id).padStart(4, '0')}`;
+    const fullName = String(candidate.name || 'Nhân viên mới').trim();
+    const initials = fullName.split(/\s+/).filter(Boolean).map(w => w[0]).slice(-2).join('').toUpperCase() || 'NV';
+    const randBytes = new Uint8Array(6);
+    crypto.getRandomValues(randBytes);
+    const tempCode = Array.from(randBytes).map(x => 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'[x % 55]).join('');
+    const initialCredential = String(env?.DEFAULT_USER_PASSWORD || `Nv@${tempCode}9`);
+    const pwHash = await hashPassword(initialCredential);
+    const dept = String(candidate.department || 'Phòng Marketing').trim();
+    const position = String(candidate.position || 'Nhân viên').trim();
+    const phone = String(candidate.phone || '').trim();
+
+    const insUser = await env.DB.prepare(`
+      INSERT INTO users (
+        employee_code, full_name, email, password_hash, role, department, position,
+        avatar_color, avatar_initials, phone, is_active, lifecycle_status, must_change_password
+      ) VALUES (?, ?, ?, ?, 'employee', ?, ?, '#EE4D2D', ?, ?, 1, 'Chờ tiếp nhận', 1)
+    `).bind(empCode, fullName, candEmail, pwHash, dept, position, initials, phone).run();
+
+    const newUserId = insUser.meta.last_row_id;
+    await env.DB.prepare("UPDATE candidates SET stage = 'hired' WHERE id = ?").bind(candidate.id).run();
+
+    await recordAuditEvent(env, {
+      actor_id: null,
+      actor_name: 'n8n Auto-Onboarding',
+      actor_role: 'system',
+      action: 'recruitment.offer.auto_onboard',
+      module: 'recruitment',
+      entity_type: 'user',
+      entity_id: String(newUserId),
+      summary: `Tự động tạo tài khoản nhân viên ${empCode} (${fullName}) khi ứng viên xác nhận nhận việc qua Gmail`,
+      metadata: { candidate_id: candidate.id, application_code: candidate.application_code, email: candEmail },
+    }).catch(() => {});
+
+    if (typeof broadcastAppEvent === 'function') {
+      const p1 = Promise.resolve(broadcastAppEvent(env, { type: 'recruitment:updated', candidate_id: candidate.id })).catch(() => {});
+      const p2 = Promise.resolve(broadcastAppEvent(env, { type: 'users:updated', user_id: newUserId })).catch(() => {});
+      if (ctx?.waitUntil) { ctx.waitUntil(p1); ctx.waitUntil(p2); }
+    }
+
+    const welcomeEmail = await buildWelcomeOnboardEmail(env, {
+      candidate,
+      employeeCode: empCode,
+      defaultPassword: initialCredential,
+    });
+
+    return json({
+      ok: true,
+      created: true,
+      user: {
+        id: newUserId,
+        employee_code: empCode,
+        full_name: fullName,
+        email: candEmail,
+        role: 'employee',
+        department: dept,
+        position,
+        must_change_password: 1,
+      },
+      candidate_id: candidate.id,
+      application_code: candidate.application_code || generateApplicationCode(candidate.id),
+      welcome_email: welcomeEmail,
+    }, 201);
   }
 
   return null;
