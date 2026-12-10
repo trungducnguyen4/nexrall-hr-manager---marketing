@@ -516,7 +516,7 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
       const cols = [
         'name', 'position', 'department', 'apply_date', 'source', 'stage',
         'notes', 'email', 'phone', 'cv_url', 'expected_salary', 'experience_years',
-        'interview_at', 'interview_location',
+        'interview_at', 'interview_location', 'interview_mode',
         'offer_start_date', 'offer_salary', 'offer_probation', 'offer_deadline',
       ];
       const setStrs = [];

@@ -845,34 +845,48 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <div>
             <label class="field-label">Ngày giờ phỏng vấn <span style="color:#DC2626;">*</span></label>
-            <input id="cf-interview" class="input" placeholder="VD: 09:30 Thứ 5, 18/12/2026" value="${esc(cand.interview_at || '')}" style="width:100%;"/>
+            <input id="cf-interview" class="input" type="datetime-local" value="${esc(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(cand.interview_at || '') ? cand.interview_at.slice(0, 16) : '')}" style="width:100%;"/>
           </div>
           <div>
-            <label class="field-label">Địa điểm / Link Google Meet</label>
-            <input id="cf-interview-loc" class="input" placeholder="VD: Văn phòng HCM hoặc link Meet" value="${esc(cand.interview_location || '')}" style="width:100%;"/>
+            <label class="field-label">Hình thức phỏng vấn</label>
+            <select id="cf-interview-mode" class="input" style="width:100%;">
+              <option value="google_meet" ${(cand.interview_mode || 'google_meet') === 'google_meet' || cand.interview_mode === 'online' ? 'selected' : ''}>Online — Google Meet</option>
+              <option value="zoom" ${cand.interview_mode === 'zoom' ? 'selected' : ''}>Online — Zoom</option>
+              <option value="offline" ${cand.interview_mode === 'offline' ? 'selected' : ''}>Offline — Tại văn phòng</option>
+            </select>
           </div>
+        </div>
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
+            <label class="field-label" id="cf-interview-loc-label" style="margin:0;">Link phòng Google Meet / Zoom</label>
+            <div id="cf-online-actions" style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" id="btn-open-gmeet" class="btn-secondary btn-sm" style="font-size:11px;padding:3px 8px;">+ Tạo lịch Google Meet</button>
+              <button type="button" id="btn-open-zoom" class="btn-secondary btn-sm" style="font-size:11px;padding:3px 8px;">+ Tạo phòng Zoom</button>
+            </div>
+          </div>
+          <input id="cf-interview-loc" class="input" placeholder="Dán link https://meet.google.com/... hoặc https://zoom.us/j/..." value="${esc(cand.interview_location || '')}" style="width:100%;"/>
         </div>
       </div>
 
       <!-- 3B. Follow-up box: Đề xuất (Offer Letter) -->
       <div id="cf-case-offer" style="display:none;flex-direction:column;gap:10px;padding:12px 14px;border-radius:10px;background:#F0FDF4;border:1px solid #BBF7D0;">
-        <div style="font-size:12.5px;font-weight:700;color:#166534;">Thông tin Thư mời nhận việc (Offer Letter — tự động tạo file đính kèm Gmail)</div>
+        <div style="font-size:12.5px;font-weight:700;color:#166534;">Thông tin Thư mời nhận việc (Offer Letter — tự động tạo file PDF chuẩn BLLĐ 2019 đính kèm Gmail)</div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <div>
             <label class="field-label">Ngày dự kiến nhận việc</label>
-            <input id="cf-offer-start" class="input" placeholder="VD: 05/01/2027" value="${esc(cand.offer_start_date || '')}" style="width:100%;"/>
+            <input id="cf-offer-start" class="input" type="date" value="${esc(/^\d{4}-\d{2}-\d{2}$/.test(cand.offer_start_date || '') ? cand.offer_start_date : '')}" style="width:100%;"/>
           </div>
           <div>
             <label class="field-label">Mức lương đề xuất (Gross/Net)</label>
-            <input id="cf-offer-salary" class="input" placeholder="VD: 18.000.000 VNĐ (Gross)" value="${esc(cand.offer_salary || cand.expected_salary || '')}" style="width:100%;"/>
+            <input id="cf-offer-salary" class="input" placeholder="VD: 18.000.000 VNĐ/tháng (Gross)" value="${esc(cand.offer_salary || cand.expected_salary || '')}" style="width:100%;"/>
           </div>
           <div>
-            <label class="field-label">Thời gian thử việc</label>
-            <input id="cf-offer-probation" class="input" placeholder="VD: 02 tháng (85% lương)" value="${esc(cand.offer_probation || '02 tháng (85% lương chính thức)')}" style="width:100%;"/>
+            <label class="field-label">Thời gian thử việc (Điều 25 BLLĐ 2019)</label>
+            <input id="cf-offer-probation" class="input" placeholder="VD: Tối đa 60 ngày (85% lương)" value="${esc(cand.offer_probation || 'Tối đa 60 ngày (85% lương chính thức — Điều 25–26 BLLĐ 2019)')}" style="width:100%;"/>
           </div>
           <div>
             <label class="field-label">Hạn xác nhận Offer</label>
-            <input id="cf-offer-deadline" class="input" placeholder="VD: 17h00 ngày 15/12/2026" value="${esc(cand.offer_deadline || '')}" style="width:100%;"/>
+            <input id="cf-offer-deadline" class="input" type="datetime-local" value="${esc(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(cand.offer_deadline || '') ? cand.offer_deadline.slice(0, 16) : '')}" style="width:100%;"/>
           </div>
         </div>
       </div>
@@ -907,12 +921,62 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
 
   const stageEl = document.getElementById('cf-stage');
   const interviewInput = document.getElementById('cf-interview');
+  const modeEl = document.getElementById('cf-interview-mode');
+  const locInput = document.getElementById('cf-interview-loc');
+  const locLabel = document.getElementById('cf-interview-loc-label');
+  const onlineActions = document.getElementById('cf-online-actions');
   const caseInterview = document.getElementById('cf-case-interview');
   const caseOffer = document.getElementById('cf-case-offer');
   const caseHired = document.getElementById('cf-case-hired');
   const caseRejected = document.getElementById('cf-case-rejected');
   const sendEmailWrap = document.getElementById('cf-send-email-wrap');
   const sendEmailText = document.getElementById('cf-send-email-text');
+
+  function syncInterviewMode() {
+    const m = modeEl?.value || 'google_meet';
+    const isOffline = m === 'offline';
+    if (onlineActions) onlineActions.style.display = isOffline ? 'none' : 'flex';
+    if (locLabel) {
+      locLabel.textContent = isOffline
+        ? 'Địa chỉ văn phòng phỏng vấn'
+        : (m === 'zoom' ? 'Link phòng họp Zoom' : 'Link phòng họp Google Meet');
+    }
+    if (locInput) {
+      locInput.placeholder = isOffline
+        ? 'VD: Văn phòng NetViet HCM (Tòa nhà UNIASIA)'
+        : (m === 'zoom' ? 'Dán link https://zoom.us/j/...' : 'Dán link https://meet.google.com/...');
+      if (isOffline && !locInput.value.trim()) {
+        locInput.value = 'Văn phòng NetViet HCM (Tòa nhà UNIASIA)';
+      }
+    }
+  }
+  modeEl?.addEventListener('change', syncInterviewMode);
+  syncInterviewMode();
+
+  document.getElementById('btn-open-gmeet')?.addEventListener('click', () => {
+    const dt = interviewInput?.value || '';
+    const title = encodeURIComponent(`Phỏng vấn ${cand.position || ''} — ${cand.name || ''}`);
+    const details = encodeURIComponent(`Buổi phỏng vấn tuyển dụng NetViet Marketing Pro (${cand.application_code || ''}).`);
+    const guest = cand.email ? `&add=${encodeURIComponent(cand.email)}` : '';
+    let datesParam = '';
+    if (dt) {
+      const start = new Date(dt);
+      if (!Number.isNaN(start.getTime())) {
+        const end = new Date(start.getTime() + 45 * 60 * 1000);
+        const fmtCal = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+        datesParam = `&dates=${fmtCal(start)}/${fmtCal(end)}`;
+      }
+    }
+    window.open(`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&details=${details}${guest}${datesParam}`, '_blank', 'noopener');
+    toast('Đã mở Google Calendar — tạo link Google Meet rồi dán vào ô Link nhé!', 'info');
+  });
+
+  document.getElementById('btn-open-zoom')?.addEventListener('click', () => {
+    if (modeEl) modeEl.value = 'zoom';
+    syncInterviewMode();
+    window.open('https://zoom.us/start/videomeeting', '_blank', 'noopener');
+    toast('Đã mở Zoom — sao chép link phòng họp rồi dán vào ô Link nhé!', 'info');
+  });
 
   document.getElementById('btn-toggle-edit-info')?.addEventListener('click', () => {
     const panel = document.getElementById('cf-edit-info-panel');
@@ -961,6 +1025,7 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
       department: document.getElementById('cf-dept').value,
       stage: stageVal,
       interview_at: interviewVal,
+      interview_mode: document.getElementById('cf-interview-mode')?.value || 'google_meet',
       interview_location: document.getElementById('cf-interview-loc').value.trim(),
       offer_start_date: document.getElementById('cf-offer-start').value.trim(),
       offer_salary: document.getElementById('cf-offer-salary').value.trim(),

@@ -1,0 +1,209 @@
+// ════════════════════════════════════════════════════════════════════════════
+//  Pure-JS Zero-Dependency A4 PDF Generator for NetViet HR Offer Letter
+//  Produces a valid %PDF-1.4 binary with exact xref offsets for Gmail/Chrome
+// ════════════════════════════════════════════════════════════════════════════
+
+function toPdfAscii(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/–|—/g, '-')
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)')
+    .trim();
+}
+
+function wrapText(text, maxChars = 78) {
+  const clean = toPdfAscii(text);
+  if (!clean) return [''];
+  const words = clean.split(/\s+/);
+  const lines = [];
+  let cur = '';
+  for (const w of words) {
+    if (!cur) {
+      cur = w;
+    } else if ((cur + ' ' + w).length <= maxChars) {
+      cur += ' ' + w;
+    } else {
+      lines.push(cur);
+      cur = w;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+export function formatOfferSalaryText(val) {
+  const raw = String(val || '').trim();
+  if (!raw) return 'Theo thoa thuan khi phong van (Luong Gross)';
+  if (/^\d+$/.test(raw)) {
+    const n = Number(raw);
+    if (n > 0 && n < 200) return `${n}.000.000 VND/thang (Gross)`;
+    if (n >= 1000000) return `${n.toLocaleString('en-US').replace(/,/g, '.')} VND/thang (Gross)`;
+  }
+  return raw;
+}
+
+export function formatVnDateTime(val) {
+  const s = String(val || '').trim();
+  if (!s) return '';
+  // ISO datetime-local: YYYY-MM-DDTHH:mm
+  const dtMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  if (dtMatch) {
+    return `${dtMatch[4]}:${dtMatch[5]} ngày ${dtMatch[3]}/${dtMatch[2]}/${dtMatch[1]}`;
+  }
+  // ISO date: YYYY-MM-DD
+  const dMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (dMatch) {
+    return `${dMatch[3]}/${dMatch[2]}/${dMatch[1]}`;
+  }
+  return s;
+}
+
+export function buildOfferLetterPdfBytes({ candidate, companyName, senderName, replyToEmail }) {
+  const appCode = candidate?.application_code || `APP-${new Date().getFullYear()}-${String(candidate?.id || 0).padStart(4, '0')}`;
+  const today = new Date();
+  const dateStr = `Ngay ${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}/${today.getFullYear()}`;
+  const startDate = formatVnDateTime(candidate?.offer_start_date) || 'Theo thoa thuan cung Phong HCNS';
+  const salary = formatOfferSalaryText(candidate?.offer_salary || candidate?.expected_salary);
+  const probation = candidate?.offer_probation || 'Toi da 60 ngay (Dieu 25 BLLD 2019 - chi thu viec 01 lan)';
+  const probationSalary = candidate?.offer_probation_salary || 'It nhat 85% muc luong chinh thuc (Dieu 26 BLLD 2019)';
+  const deadline = formatVnDateTime(candidate?.offer_deadline) || 'Trong vong 03 ngay lam viec ke tu ngay nhan thu';
+  const workLocation = candidate?.interview_location || 'Van phong NetViet Media - TP. Ho Chi Minh';
+
+  const ops = [];
+  let y = 780;
+
+  // Orange header banner (#EE4D2D)
+  ops.push('0.933 0.302 0.176 rg');
+  ops.push('40 762 515 54 re f');
+
+  // Header text (white)
+  ops.push('1 1 1 rg');
+  ops.push(`BT /F2 16 Tf 56 794 Td (${toPdfAscii(companyName || 'NETVIET MARKETING PRO').toUpperCase()}) Tj ET`);
+  ops.push(`BT /F1 9.5 Tf 56 776 Td (He thong Tuyen dung & Quan tri Nhan su  |  Ma ho so: ${toPdfAscii(appCode)}) Tj ET`);
+  ops.push(`BT /F1 9.5 Tf 445 776 Td (TP. HCM, ${toPdfAscii(dateStr)}) Tj ET`);
+
+  y = 735;
+  // Document Title
+  ops.push('0.06 0.09 0.16 rg');
+  ops.push(`BT /F2 17 Tf 185 ${y} Td (THU MOI NHAN VIEC) Tj ET`);
+  y -= 17;
+  ops.push('0.40 0.45 0.54 rg');
+  ops.push(`BT /F1 9.5 Tf 142 ${y} Td ((JOB OFFER LETTER - Can cu Bo luat Lao dong 45/2019/QH14)) Tj ET`);
+
+  // Horizontal divider
+  y -= 12;
+  ops.push('0.88 0.90 0.94 RG 1 w 40 ' + y + ' m 555 ' + y + ' l S');
+
+  const drawText = (text, { font = 'F1', size = 10, x = 44, gap = 14, color = '0.12 0.16 0.23', maxChars = 84 } = {}) => {
+    ops.push(`${color} rg`);
+    for (const line of wrapText(text, maxChars)) {
+      y -= gap;
+      ops.push(`BT /${font} ${size} Tf ${x} ${y} Td (${line}) Tj ET`);
+    }
+  };
+
+  const drawSection = (title) => {
+    y -= 18;
+    ops.push('0.933 0.302 0.176 rg');
+    ops.push(`44 ${y - 2} 3.5 13 re f`);
+    ops.push('0.06 0.09 0.16 rg');
+    ops.push(`BT /F2 11 Tf 54 ${y} Td (${toPdfAscii(title)}) Tj ET`);
+    y -= 4;
+  };
+
+  const drawKV = (label, value) => {
+    y -= 14;
+    ops.push('0.28 0.33 0.41 rg');
+    ops.push(`BT /F2 9.5 Tf 54 ${y} Td (${toPdfAscii(label)}:) Tj ET`);
+    const lines = wrapText(value, 58);
+    ops.push('0.06 0.09 0.16 rg');
+    lines.forEach((ln, idx) => {
+      if (idx > 0) y -= 13;
+      ops.push(`BT /F1 9.5 Tf 205 ${y} Td (${ln}) Tj ET`);
+    });
+  };
+
+  y -= 6;
+  drawText(`Kinh gui Anh/Chi: ${candidate?.name || 'Ung vien'}`, { font: 'F2', size: 10.5 });
+  drawText(`Email: ${candidate?.email || '-'}   |   Dien thoai: ${candidate?.phone || '-'}`, { size: 9.5, color: '0.35 0.40 0.48', gap: 13 });
+  y -= 4;
+  drawText(
+    `Thay mat Ban Giam doc va Phong HCNS ${companyName || 'NetViet Marketing Pro'}, chung toi xin chuc mung Anh/Chi da xuat sac vuot qua cac vong phong van va tran trong moi Anh/Chi gia nhap doi ngu voi cac dieu kien du kien sau:`,
+    { size: 9.5, gap: 13 }
+  );
+
+  drawSection('1. THONG TIN CONG VIEC');
+  drawKV('Vi tri / Chuc danh', candidate?.position || '-');
+  drawKV('Phong ban truc thuoc', candidate?.department || '-');
+  drawKV('Dia diem lam viec', workLocation);
+
+  drawSection('2. THOI GIAN LAM VIEC & NGAY NHAN VIEC');
+  drawKV('Ngay du kien nhan viec', startDate);
+  drawKV('Gio lam viec tieu chuan', 'Thu 2 - Thu 6 (08:30 - 12:00, 13:30 - 17:30; <= 48h/tuan - Dieu 105 BLLD 2019)');
+
+  drawSection('3. CHE DO THU VIEC, LUONG THUONG & BAO HIEM (DIEU 24-27 BLLD 2019)');
+  drawKV('Muc luong chinh thuc', salary);
+  drawKV('Thoi gian thu viec (D.25)', probation);
+  drawKV('Luong thu viec (D.26)', probationSalary);
+  drawKV('Ket thuc thu viec (D.27)', 'Thong bao ket qua truoc khi het han; moi ben co quyen huy bo thoa thuan thu viec khong can bao truoc va khong phai boi thuong.');
+  drawKV('BHXH & Phuc loi', 'Ky HDLD chinh thuc & tham gia day du BHXH, BHYT, BHTN sau thu viec; thuong KPI, luong thang 13, 12 ngay phep nam.');
+
+  drawSection('4. HO SO CAN CHUAN BI VAO NGAY NHAN VIEC');
+  drawText('- Can cuoc cong dan (ban sao cong chung) & So tai khoan ngan hang nhan luong.', { x: 54, size: 9.5, gap: 13 });
+  drawText('- So yeu ly lich co xac nhan dia phuong (trong 06 thang) & Giay kham suc khoe.', { x: 54, size: 9.5, gap: 13 });
+  drawText('- Bang cap / chung chi lien quan (ban sao) & 02 anh the 3x4.', { x: 54, size: 9.5, gap: 13 });
+
+  drawSection('5. THOI HAN XAC NHAN & GIA TRI PHAP LY');
+  drawText(`Vui long phan hoi xac nhan truoc: ${deadline}. Lien he: ${senderName || 'Phong HCNS'}${replyToEmail ? ' (' + replyToEmail + ')' : ''}.`, { x: 54, size: 9.5, gap: 13 });
+  drawText('Luu y phap ly: Thu moi nhan viec nay la thoa thuan tien hop dong, chua thay the Hop dong thu viec / Hop dong lao dong (ky chinh thuc vao ngay nhan viec theo Dieu 14 & 24 BLLD 2019). Thong tin luong can duoc bao mat tuyet doi.', { x: 54, size: 8.8, gap: 12, color: '0.35 0.40 0.48', maxChars: 92 });
+
+  // Signature block
+  const sigY = Math.max(88, y - 34);
+  ops.push('0.82 0.85 0.90 RG 0.8 w 44 ' + (sigY + 18) + ' m 551 ' + (sigY + 18) + ' l S');
+  ops.push('0.06 0.09 0.16 rg');
+  ops.push(`BT /F2 10 Tf 82 ${sigY} Td (DAI DIEN DOANH NGHIEP) Tj ET`);
+  ops.push(`BT /F1 8.5 Tf 82 ${sigY - 12} Td ((Ky, ghi ro ho ten & dong dau)) Tj ET`);
+  ops.push(`BT /F2 9.5 Tf 72 ${sigY - 52} Td (${toPdfAscii(senderName || 'Phong HCNS - NetViet')}) Tj ET`);
+
+  ops.push(`BT /F2 10 Tf 368 ${sigY} Td (XAC NHAN CUA UNG VIEN) Tj ET`);
+  ops.push(`BT /F1 8.5 Tf 380 ${sigY - 12} Td ((Ky va ghi ro ho ten)) Tj ET`);
+  ops.push(`BT /F2 9.5 Tf 372 ${sigY - 52} Td (${toPdfAscii(candidate?.name || 'Ung vien')}) Tj ET`);
+
+  const stream = ops.join('\n');
+  const objects = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>\nendobj\n',
+    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
+    `6 0 obj\n<< /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj\n`,
+  ];
+
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  for (const obj of objects) {
+    offsets.push(pdf.length);
+    pdf += obj;
+  }
+  const xrefOffset = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n`;
+  pdf += '0000000000 65535 f \n';
+  for (let i = 1; i <= objects.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+
+  return new TextEncoder().encode(pdf);
+}
+
+export function bytesToBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
