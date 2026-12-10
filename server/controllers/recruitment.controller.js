@@ -1059,8 +1059,16 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
         has_resend_api_key: Boolean(settings.resend_api_key),
         resend_api_key_masked: maskSecret(settings.resend_api_key),
         resend_api_key: '',
-        has_gemini_api_key: Boolean(settings.gemini_api_key || env?.GEMINI_API_KEY || env?.GOOGLE_API_KEY),
-        gemini_api_key_source: settings.gemini_api_key ? 'settings' : ((env?.GEMINI_API_KEY || env?.GOOGLE_API_KEY) ? 'worker_env' : 'missing'),
+        has_gemini_api_key: Boolean(
+          (settings.gemini_api_key && !/^YOUR_/i.test(settings.gemini_api_key)) ||
+          (env?.GEMINI_API_KEY && !/^YOUR_/i.test(env.GEMINI_API_KEY)) ||
+          (env?.GOOGLE_API_KEY && !/^YOUR_/i.test(env.GOOGLE_API_KEY))
+        ),
+        gemini_api_key_source: (settings.gemini_api_key && !/^YOUR_/i.test(settings.gemini_api_key))
+          ? 'settings'
+          : (((env?.GEMINI_API_KEY && !/^YOUR_/i.test(env.GEMINI_API_KEY)) || (env?.GOOGLE_API_KEY && !/^YOUR_/i.test(env.GOOGLE_API_KEY)))
+            ? 'worker_env'
+            : (env?.AI ? 'cloudflare_ai_fallback' : 'missing')),
         gemini_api_key_masked: settings.gemini_api_key ? maskSecret(settings.gemini_api_key) : '',
         gemini_api_key: '',
         inbound_api_key: settings.inbound_api_key || '',
