@@ -112,13 +112,13 @@ export async function renderPublicApply(el, { slug = '', isAuthenticated = false
               </div>
 
               <div>
-                <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:5px;">Link CV / Portfolio (Google Drive, TopCV, Behance...)</label>
-                <input id="pub-cv-url" type="url" placeholder="https://drive.google.com/file/d/..." style="width:100%;padding:10px 12px;border:1px solid #CBD5E1;border-radius:10px;font-size:14px;"/>
+                <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:5px;">Tải lên tệp CV (PDF, DOC, DOCX — tối đa 10 MB) <span style="color:#DC2626;">*</span></label>
+                <input id="pub-cv-file" type="file" required accept=".pdf,.doc,.docx,application/pdf" style="width:100%;padding:10px;border:1.5px dashed #EE4D2D;border-radius:10px;font-size:13px;background:#FFF7F5;"/>
               </div>
 
               <div>
-                <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:5px;">Hoặc đính kèm tệp CV (PDF, DOC, DOCX — tối đa 10 MB)</label>
-                <input id="pub-cv-file" type="file" accept=".pdf,.doc,.docx,application/pdf" style="width:100%;padding:8px;border:1px dashed #CBD5E1;border-radius:10px;font-size:13px;background:#F8FAFC;"/>
+                <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:5px;">Link Portfolio / LinkedIn / Behance <span style="font-weight:400;color:#64748B;">(tùy chọn)</span></label>
+                <input id="pub-cv-url" type="url" placeholder="https://drive.google.com/file/d/..." style="width:100%;padding:10px 12px;border:1px solid #CBD5E1;border-radius:10px;font-size:14px;"/>
               </div>
 
               <div>
@@ -274,6 +274,12 @@ export async function renderPublicApply(el, { slug = '', isAuthenticated = false
     const hp = document.getElementById('pub-hp').value;
     const fileInput = document.getElementById('pub-cv-file');
     const cvFile = fileInput?.files?.[0] || null;
+    if (!cvFile) {
+      errBox.textContent = 'Vui lòng tải lên tệp CV (PDF, DOC hoặc DOCX) để hoàn tất ứng tuyển.';
+      errBox.style.display = 'block';
+      fileInput?.focus();
+      return;
+    }
 
     const isOther = jobSelectEl.value === '__other__' || !jobSelectEl.value;
     const customPos = document.getElementById('pub-custom-pos').value.trim();

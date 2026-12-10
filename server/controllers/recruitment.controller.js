@@ -157,7 +157,10 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
       });
     }
 
-    // Validate optional CV file upload
+    // Require CV file upload (or valid cv_url for API clients)
+    if (!cvFile && !cvUrl) {
+      return json({ error: 'Vui lòng tải lên tệp CV (PDF, DOC hoặc DOCX) để hoàn tất ứng tuyển' }, 400);
+    }
     if (cvFile) {
       const fName = String(cvFile.name || 'CV.pdf').trim();
       const ext = fName.toLowerCase().split('.').pop();
