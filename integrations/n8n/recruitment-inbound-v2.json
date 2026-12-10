@@ -1,0 +1,107 @@
+{
+  "name": "NetViet HR — V2 Inbound (Lọc TopCV/PDF + AI khớp vị trí mở tuyển)",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": { "item": [{ "mode": "everyMinute" }] },
+        "simple": false,
+        "filters": {
+          "q": "(has:attachment OR from:topcv.vn OR from:vietnamworks.com OR from:careerviet.vn) -from:me -subject:Re: -subject:\"Fwd:\""
+        },
+        "options": { "downloadAttachments": true }
+      },
+      "id": "v2-in-1-gmail",
+      "name": "1. Gmail Trigger (CV / TopCV / VietnamWorks)",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [180, 320]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://nexrall-hr-demo.netviet-hr-ios.workers.dev/api/public/jobs",
+        "options": {}
+      },
+      "id": "v2-in-2-jobs",
+      "name": "2. Lấy danh sách vị trí đang mở tuyển",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 320]
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "attachment_0",
+        "options": {}
+      },
+      "id": "v2-in-3-pdf",
+      "name": "3. Trích xuất text PDF CV",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [660, 320],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const trigger = $('1. Gmail Trigger (CV / TopCV / VietnamWorks)').first().json;\nconst jobsData = $('2. Lấy danh sách vị trí đang mở tuyển').first().json;\nconst openJobs = (jobsData?.jobs || []).map(j => ({ id: j.id, title: j.title, department: j.department }));\nconst pdfText = $input.first().json.text || '';\nconst fromRaw = trigger.from?.text || trigger.from?.value?.[0]?.address || trigger.From || '';\nconst emailMatch = fromRaw.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}/);\nconst senderEmail = emailMatch ? emailMatch[0].toLowerCase() : '';\nconst senderName = fromRaw.replace(/<.*>/, '').replace(/\"/g, '').trim() || 'Ứng viên qua Gmail';\nconst subject = trigger.subject || trigger.Subject || 'Ứng tuyển';\nconst bodyText = trigger.text || trigger.snippet || '';\nconst messageId = trigger.id || trigger.messageId || '';\n\nlet detectedSource = 'Gmail trực tiếp';\nif (/topcv\\.vn/i.test(fromRaw + subject)) detectedSource = 'TopCV';\nelse if (/vietnamworks\\.com/i.test(fromRaw + subject)) detectedSource = 'VietnamWorks';\nelse if (/careerviet\\.vn/i.test(fromRaw + subject)) detectedSource = 'CareerViet';\n\nconst prompt = `Bạn là chuyên viên tuyển dụng AI của NetViet Marketing Pro. Hãy bóc tách hồ sơ ứng viên từ email & CV dưới đây, KHỚP ĐÚNG vị trí trong danh sách đang mở tuyển nếu có, và trả về DUY NHẤT 1 JSON hợp lệ:\n{\n  \"full_name\": \"Họ và tên ứng viên\",\n  \"phone\": \"Chuẩn hóa 0xxxxxxxxx\",\n  \"email\": \"Email thật của ứng viên (ưu tiên email trong CV nếu gửi từ sàn TopCV)\",\n  \"position\": \"Tên vị trí khớp nhất từ danh sách đang mở\",\n  \"department\": \"Phòng ban tương ứng\",\n  \"experience_years\": \"VD: 2 năm\",\n  \"expected_salary\": \"Mức lương kỳ vọng nếu có\",\n  \"portfolio_links\": [\"https://...\"],\n  \"ai_fit_score\": 80,\n  \"ai_skills\": [\"Kỹ năng 1\", \"Kỹ năng 2\"],\n  \"ai_recommendation\": \"Nên phỏng vấn | Cân nhắc | Chưa phù hợp\",\n  \"ai_summary\": \"• Điểm mạnh 1\\n• Kinh nghiệm nổi bật 2\\n• Điểm cần lưu ý 3\"\n}\n\n--- VỊ TRÍ ĐANG MỞ TUYỂN ---\n${JSON.stringify(openJobs)}\n\n--- EMAIL ---\nTừ: ${senderName} <${senderEmail}>\nTiêu đề: ${subject}\nNội dung:\n${bodyText.slice(0, 2000)}\n\n--- CV PDF ---\n${pdfText.slice(0, 7500)}`;\n\nreturn [{ json: { external_message_id: messageId, sender_email: senderEmail, sender_name: senderName, source: detectedSource, subject, prompt } }];"
+      },
+      "id": "v2-in-4-prompt",
+      "name": "4. Chuẩn bị Prompt AI (Kèm vị trí mở)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 320]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=YOUR_GEMINI_API_KEY",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: $json.prompt }] }], generationConfig: { temperature: 0.1, responseMimeType: 'application/json' } }) }}",
+        "options": {}
+      },
+      "id": "v2-in-5-gemini",
+      "name": "5. Gemini AI Structured Scan",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1140, 320]
+    },
+    {
+      "parameters": {
+        "jsCode": "const meta = $('4. Chuẩn bị Prompt AI (Kèm vị trí mở)').first().json;\nconst raw = $input.first().json?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet p = {};\ntry { p = JSON.parse(raw.replace(/```json|```/g, '').trim()); } catch (_) {}\nconst normPhone = String(p.phone || '').replace(/\\D/g, '').replace(/^84/, '0');\nreturn [{\n  json: {\n    external_message_id: meta.external_message_id,\n    name: p.full_name || p.name || meta.sender_name,\n    email: (p.email && p.email.includes('@')) ? p.email.toLowerCase() : meta.sender_email,\n    phone: normPhone,\n    position: p.position || meta.subject,\n    department: p.department || 'Phòng Marketing',\n    source: meta.source,\n    experience_years: p.experience_years || '',\n    expected_salary: p.expected_salary || '',\n    cv_url: Array.isArray(p.portfolio_links) && p.portfolio_links[0] ? p.portfolio_links[0] : '',\n    ai_fit_score: typeof p.ai_fit_score === 'number' ? p.ai_fit_score : null,\n    ai_skills: Array.isArray(p.ai_skills) ? p.ai_skills : [],\n    ai_recommendation: p.ai_recommendation || 'Cân nhắc',\n    ai_summary: p.ai_summary || 'Ứng viên nộp hồ sơ qua ' + meta.source\n  }\n}];"
+      },
+      "id": "v2-in-6-normalize",
+      "name": "6. Chuẩn hóa JSON & SĐT",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1380, 320]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://nexrall-hr-demo.netviet-hr-ios.workers.dev/api/integrations/n8n/candidates/inbound",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-NetViet-Inbound-Key", "value": "PASTE_X_NETVIET_INBOUND_KEY_HERE" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "v2-in-7-post",
+      "name": "7. Đẩy hồ sơ về NetViet HR Inbound API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1620, 320]
+    }
+  ],
+  "connections": {
+    "1. Gmail Trigger (CV / TopCV / VietnamWorks)": { "main": [[{ "node": "2. Lấy danh sách vị trí đang mở tuyển", "type": "main", "index": 0 }]] },
+    "2. Lấy danh sách vị trí đang mở tuyển": { "main": [[{ "node": "3. Trích xuất text PDF CV", "type": "main", "index": 0 }]] },
+    "3. Trích xuất text PDF CV": { "main": [[{ "node": "4. Chuẩn bị Prompt AI (Kèm vị trí mở)", "type": "main", "index": 0 }]] },
+    "4. Chuẩn bị Prompt AI (Kèm vị trí mở)": { "main": [[{ "node": "5. Gemini AI Structured Scan", "type": "main", "index": 0 }]] },
+    "5. Gemini AI Structured Scan": { "main": [[{ "node": "6. Chuẩn hóa JSON & SĐT", "type": "main", "index": 0 }]] },
+    "6. Chuẩn hóa JSON & SĐT": { "main": [[{ "node": "7. Đẩy hồ sơ về NetViet HR Inbound API", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}

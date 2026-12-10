@@ -1,0 +1,159 @@
+{
+  "name": "NetViet HR — V2 Outbound Router (Gmail + Offer + Delay Từ chối + Callback)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "netviet-recruitment-gmail",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "v2-out-1-webhook",
+      "name": "1. Webhook NetViet HR (V2 Contract)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 340]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"ok\": true, \"queued\": true, \"log_id\": $json.body.log_id || null, \"event_type\": $json.body.event_type || $json.body.event } }}",
+        "options": { "responseCode": 200 }
+      },
+      "id": "v2-out-2-ack",
+      "name": "2. Phản hồi 200 OK ngay (Async)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [420, 160]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+                "conditions": [{ "id": "r1", "leftValue": "={{ $json.body.event_type || $json.body.event }}", "rightValue": "offer.sent", "operator": { "type": "string", "operation": "equals" } }],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Offer Letter"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+                "conditions": [{ "id": "r2", "leftValue": "={{ $json.body.event_type || $json.body.event }}", "rightValue": "candidate.rejected", "operator": { "type": "string", "operation": "equals" } }],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Từ chối (Delay)"
+            }
+          ]
+        },
+        "options": { "fallbackOutput": "extra" }
+      },
+      "id": "v2-out-3-router",
+      "name": "3. Router theo event_type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [420, 380]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst body = item.json.body || item.json;\nconst attachments = body?.email_payload?.attachments || body?.email?.attachments || [];\nconst out = { json: item.json };\nif (Array.isArray(attachments) && attachments.length > 0 && attachments[0].content_base64) {\n  const att = attachments[0];\n  out.binary = {\n    offer_letter: {\n      data: att.content_base64,\n      mimeType: att.mimeType || 'text/html',\n      fileName: att.filename || 'Thu-Moi-Nhan-Viec.html'\n    }\n  };\n}\nreturn [out];"
+      },
+      "id": "v2-out-4-offer-att",
+      "name": "4A. Đính kèm File Offer Letter",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [700, 220]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.body.email_payload?.to || $json.body.email.to }}",
+        "subject": "={{ $json.body.email_payload?.subject || $json.body.email.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.body.email_payload?.html_body || $json.body.email.html }}",
+        "options": {
+          "senderName": "={{ $json.body.email_payload?.from_name || $json.body.email.sender_name || 'Phòng HCNS — NetViet Marketing Pro' }}",
+          "replyTo": "={{ $json.body.email_payload?.reply_to || $json.body.email.reply_to || '' }}",
+          "attachmentsUi": { "attachmentsBinary": [{ "property": "offer_letter" }] }
+        }
+      },
+      "id": "v2-out-5-offer-gmail",
+      "name": "5A. Gmail Gửi Offer Letter",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [960, 220],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "amount": "={{ $json.body.delay_hours || 12 }}",
+        "unit": "hours"
+      },
+      "id": "v2-out-4-reject-wait",
+      "name": "4B. Wait Delay (Tránh từ chối gấp)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [700, 380]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.body.email_payload?.to || $json.body.email.to }}",
+        "subject": "={{ $json.body.email_payload?.subject || $json.body.email.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.body.email_payload?.html_body || $json.body.email.html }}",
+        "options": {
+          "senderName": "={{ $json.body.email_payload?.from_name || $json.body.email.sender_name || 'Phòng HCNS — NetViet Marketing Pro' }}",
+          "replyTo": "={{ $json.body.email_payload?.reply_to || $json.body.email.reply_to || '' }}"
+        }
+      },
+      "id": "v2-out-5-std-gmail",
+      "name": "5B. Gmail Gửi Xác nhận / PV / Từ chối",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [960, 460],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'https://nexrall-hr-demo.netviet-hr-ios.workers.dev/api/integrations/n8n/email-logs/' + encodeURIComponent($('1. Webhook NetViet HR (V2 Contract)').first().json.body.log_id || 'latest') }}",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-NetViet-Inbound-Key", "value": "PASTE_X_NETVIET_INBOUND_KEY_HERE" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: $json.error ? 'failed' : 'sent', error_message: $json.error ? String($json.error.message || $json.error) : '', application_code: $('1. Webhook NetViet HR (V2 Contract)').first().json.body.candidate?.application_code || '' }) }}",
+        "options": {}
+      },
+      "id": "v2-out-6-callback",
+      "name": "6. Callback Cập nhật Trạng thái Email về NetViet HR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1240, 340],
+      "continueOnFail": true
+    }
+  ],
+  "connections": {
+    "1. Webhook NetViet HR (V2 Contract)": {
+      "main": [[
+        { "node": "2. Phản hồi 200 OK ngay (Async)", "type": "main", "index": 0 },
+        { "node": "3. Router theo event_type", "type": "main", "index": 0 }
+      ]]
+    },
+    "3. Router theo event_type": {
+      "main": [
+        [{ "node": "4A. Đính kèm File Offer Letter", "type": "main", "index": 0 }],
+        [{ "node": "4B. Wait Delay (Tránh từ chối gấp)", "type": "main", "index": 0 }],
+        [{ "node": "5B. Gmail Gửi Xác nhận / PV / Từ chối", "type": "main", "index": 0 }]
+      ]
+    },
+    "4A. Đính kèm File Offer Letter": { "main": [[{ "node": "5A. Gmail Gửi Offer Letter", "type": "main", "index": 0 }]] },
+    "5A. Gmail Gửi Offer Letter": { "main": [[{ "node": "6. Callback Cập nhật Trạng thái Email về NetViet HR", "type": "main", "index": 0 }]] },
+    "4B. Wait Delay (Tránh từ chối gấp)": { "main": [[{ "node": "5B. Gmail Gửi Xác nhận / PV / Từ chối", "type": "main", "index": 0 }]] },
+    "5B. Gmail Gửi Xác nhận / PV / Từ chối": { "main": [[{ "node": "6. Callback Cập nhật Trạng thái Email về NetViet HR", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}
