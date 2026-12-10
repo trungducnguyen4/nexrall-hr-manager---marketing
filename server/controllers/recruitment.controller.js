@@ -17,6 +17,7 @@ import {
   getAutomationSettings,
   mapStageToEventType,
   dispatchRecruitmentEvent,
+  scoreCandidateWithGemini,
 } from '../services/recruitment-automation.service.js';
 import { hashPassword } from '../services/auth.service.js';
 
@@ -259,6 +260,12 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
       actor: null,
       fetchImpl,
     });
+
+    // Auto-score candidate with Gemini AI in background (records exact error if key/API fails)
+    const aiScorePromise = Promise.resolve(
+      scoreCandidateWithGemini(env, candidateObj, jobOpening, fetchImpl)
+    ).catch(() => {});
+    if (ctx?.waitUntil) ctx.waitUntil(aiScorePromise);
 
     return json({
       ok: true,
@@ -778,6 +785,19 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
     return json(result, result.ok ? 200 : 502);
   }
 
+  // ── GEMINI AI SCORE CANDIDATE ON DEMAND (Returns exact error for diagnostics) ──
+  const aiScoreMatch = path.match(/^\/api\/candidates\/(\d+)\/ai-score$/);
+  if (aiScoreMatch && request.method === 'POST') {
+    const id = parseInt(aiScoreMatch[1], 10);
+    const candidate = await env.DB.prepare('SELECT * FROM candidates WHERE id = ?').bind(id).first();
+    if (!candidate) return json({ error: 'Không tìm thấy ứng viên' }, 404);
+    if (!fullAccess && !sameDepartment(candidate.department, me.department)) {
+      return json({ error: 'Không có quyền chấm điểm ứng viên phòng ban khác' }, 403);
+    }
+    const result = await scoreCandidateWithGemini(env, candidate, null, fetchImpl);
+    return json(result, 200);
+  }
+
   // ── CANDIDATE DETAIL DRAWER DATA (Duplicates + Email Logs + Interviewers) ──
   const candDetailMatch = path.match(/^\/api\/candidates\/(\d+)\/detail$/);
   if (candDetailMatch && request.method === 'GET') {
@@ -1039,6 +1059,10 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
         has_resend_api_key: Boolean(settings.resend_api_key),
         resend_api_key_masked: maskSecret(settings.resend_api_key),
         resend_api_key: '',
+        has_gemini_api_key: Boolean(settings.gemini_api_key || env?.GEMINI_API_KEY || env?.GOOGLE_API_KEY),
+        gemini_api_key_source: settings.gemini_api_key ? 'settings' : ((env?.GEMINI_API_KEY || env?.GOOGLE_API_KEY) ? 'worker_env' : 'missing'),
+        gemini_api_key_masked: settings.gemini_api_key ? maskSecret(settings.gemini_api_key) : '',
+        gemini_api_key: '',
         inbound_api_key: settings.inbound_api_key || '',
       },
     });
@@ -1072,10 +1096,13 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
     const resendApiKey = b.clear_resend_api_key
       ? ''
       : (b.resend_api_key && String(b.resend_api_key).trim() !== '' ? String(b.resend_api_key).trim() : current.resend_api_key);
+    const geminiApiKey = b.clear_gemini_api_key
+      ? ''
+      : (b.gemini_api_key && String(b.gemini_api_key).trim() !== '' ? String(b.gemini_api_key).trim() : (current.gemini_api_key || ''));
 
     await env.DB.prepare(`
       UPDATE recruitment_automation_settings SET
-        provider = ?, webhook_url = ?, webhook_secret = ?, resend_api_key = ?,
+        provider = ?, webhook_url = ?, webhook_secret = ?, resend_api_key = ?, gemini_api_key = ?,
         sender_name = ?, sender_email = ?, reply_to_email = ?,
         auto_reply_enabled = ?, auto_stage_email_enabled = ?,
         subject_applied = ?, body_applied = ?,
@@ -1089,6 +1116,7 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
       webhookUrl,
       webhookSecret,
       resendApiKey,
+      geminiApiKey,
       String(b.sender_name ?? current.sender_name).trim(),
       String(b.sender_email ?? current.sender_email).trim(),
       String(b.reply_to_email ?? current.reply_to_email).trim(),

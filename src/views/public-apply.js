@@ -4,6 +4,7 @@
 import { api } from '../api.js?v=20261209-recruitment-v1';
 import { esc } from '../utils.js?v=20261209-recruitment-v1';
 import { icon } from '../icons.js';
+import { renderRichText } from '../utils/rich-text.js';
 
 const LOGO_URL = 'https://pub-84c3902526ad4c82b488275b43b39e3a.r2.dev/agent-assets/c2523c17-d234-4f27-8357-3fa41ad984f6/b3e0a752-24e6-4465-a2e3-f6f6286c520e.jpg';
 
@@ -189,8 +190,8 @@ export async function renderPublicApply(el, { slug = '', isAuthenticated = false
           <span style="padding:3px 9px;border-radius:6px;background:#F1F5F9;color:#334155;">${esc(job.location)}</span>
           <span style="padding:3px 9px;border-radius:6px;background:#ECFDF5;color:#047857;font-weight:600;">${esc(job.salary_range)}</span>
         </div>
-        ${job.description ? `<div style="margin-bottom:10px;"><div style="font-size:12px;font-weight:700;color:#475569;text-transform:uppercase;margin-bottom:4px;">Mô tả công việc</div><div style="font-size:13.5px;line-height:1.6;color:#334155;white-space:pre-line;">${esc(job.description)}</div></div>` : ''}
-        ${job.requirements ? `<div><div style="font-size:12px;font-weight:700;color:#475569;text-transform:uppercase;margin-bottom:4px;">Yêu cầu ứng viên</div><div style="font-size:13.5px;line-height:1.6;color:#334155;white-space:pre-line;">${esc(job.requirements)}</div></div>` : ''}
+        ${job.description ? `<div style="margin-bottom:10px;"><div style="font-size:12px;font-weight:700;color:#475569;text-transform:uppercase;margin-bottom:4px;">Mô tả công việc</div><div style="font-size:13.5px;line-height:1.6;color:#334155;">${renderRichText(job.description)}</div></div>` : ''}
+        ${job.requirements ? `<div><div style="font-size:12px;font-weight:700;color:#475569;text-transform:uppercase;margin-bottom:4px;">Yêu cầu ứng viên</div><div style="font-size:13.5px;line-height:1.6;color:#334155;">${renderRichText(job.requirements)}</div></div>` : ''}
       `;
     } else {
       jobDetailEl.style.display = 'none';

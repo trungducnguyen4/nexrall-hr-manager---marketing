@@ -11,6 +11,7 @@ import {
 } from '../utils.js?v=20261209-recruitment-v1';
 import { icon } from '../icons.js';
 import { openCandidateDrawer } from './recruitment-drawer.js?v=20261210-drawer-v2';
+import { richTextFieldHTML, bindRichTextEditors } from '../utils/rich-text.js';
 
 const STAGES = [
   { key: 'received',   label: 'Mới tiếp nhận', color: '#64748B', bg: '#F1F5F9' },
@@ -257,6 +258,13 @@ export async function renderRecruitment(el, me) {
                     : (hasSalary
                       ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#ECFDF5;color:#047857;border:1px solid #A7F3D0;font-size:11px;font-weight:700;">Trong ngân sách</span>`
                       : `<span style="font-size:11px;color:#94A3B8;">Lương thỏa thuận</span>`);
+                  const aiHasScore = c.ai_fit_score !== null && c.ai_fit_score !== undefined && c.ai_fit_score !== '';
+                  const aiHasError = c.ai_score_status === 'error' || Boolean(String(c.ai_score_error || '').trim());
+                  const aiStatusHTML = aiHasScore
+                    ? `${aiFitBadgeHTML(c.ai_fit_score, c.ai_recommendation)} <button type="button" class="btn-ai-score" data-id="${c.id}" title="Chấm lại bằng Gemini AI" style="padding:2px 6px;border-radius:6px;border:1px solid #E2E8F0;background:#fff;color:#475569;font-size:10.5px;font-weight:600;cursor:pointer;">Chấm lại</button>`
+                    : aiHasError
+                      ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#FEF2F2;color:#DC2626;border:1px solid #FECACA;font-size:11px;font-weight:700;">⚠ Lỗi Gemini</span> <button type="button" class="btn-ai-score" data-id="${c.id}" style="padding:2px 7px;border-radius:6px;border:1px solid #FECACA;background:#fff;color:#B91C1C;font-size:11px;font-weight:700;cursor:pointer;">Thử lại</button>`
+                      : `<span style="padding:2px 7px;border-radius:999px;background:#F1F5F9;color:#64748B;font-size:11px;font-weight:600;">Chưa chấm AI</span> <button type="button" class="btn-ai-score" data-id="${c.id}" style="padding:2px 8px;border-radius:6px;border:1px solid #FED7AA;background:#FFF7ED;color:#C2410C;font-size:11px;font-weight:700;cursor:pointer;">✨ Chấm Gemini</button>`;
                   return `
                     <tr>
                       <td>
@@ -288,9 +296,10 @@ export async function renderRecruitment(el, me) {
                       <td>
                         <div style="display:flex;flex-direction:column;align-items:flex-start;gap:5px;">
                           <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
-                            ${aiFitBadgeHTML(c.ai_fit_score, c.ai_recommendation) || `<span style="padding:2px 7px;border-radius:999px;background:#F1F5F9;color:#64748B;font-size:11px;font-weight:600;">Chờ Gemini chấm</span>`}
+                            ${aiStatusHTML}
                             ${budgetBadge}
                           </div>
+                          ${aiHasError ? `<div style="font-size:11px;line-height:1.4;color:#B91C1C;background:#FEF2F2;border:1px solid #FECACA;border-radius:6px;padding:4px 7px;max-width:270px;word-break:break-word;" title="${esc(c.ai_score_error)}">${esc(c.ai_score_error || 'Lỗi kết nối Gemini AI')}</div>` : ''}
                           ${hasSalary ? `<div style="font-size:11.5px;color:#334155;">Kỳ vọng: <strong>${esc(c.expected_salary)}</strong></div>` : ''}
                           ${c.alt_position_suggested ? `<div style="padding:2px 7px;border-radius:6px;background:#F5F3FF;color:#6D28D9;font-size:11px;font-weight:600;">Gợi ý: ${esc(c.alt_position_suggested)}</div>` : ''}
                           ${c.ai_summary ? `<div style="font-size:11.5px;color:#475569;line-height:1.4;max-width:260px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;" title="${esc(c.ai_summary)}">${esc(c.ai_summary)}</div>` : ''}
@@ -336,8 +345,11 @@ export async function renderRecruitment(el, me) {
                 <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
                   ${c.application_code ? `<span style="padding:1px 6px;border-radius:5px;background:#FFF3F0;color:#EE4D2D;font-size:11px;font-weight:700;">${esc(c.application_code)}</span>` : ''}
                   ${emailBadgeHTML(c.email_status)}
-                  ${aiFitBadgeHTML(c.ai_fit_score, c.ai_recommendation)}
+                  ${aiFitBadgeHTML(c.ai_fit_score, c.ai_recommendation) || (c.ai_score_status === 'error' || c.ai_score_error
+                    ? `<span style="padding:2px 7px;border-radius:999px;background:#FEF2F2;color:#DC2626;border:1px solid #FECACA;font-size:11px;font-weight:700;">⚠ Lỗi Gemini</span>`
+                    : `<button type="button" class="btn-ai-score" data-id="${c.id}" style="padding:2px 8px;border-radius:6px;border:1px solid #FED7AA;background:#FFF7ED;color:#C2410C;font-size:11px;font-weight:700;cursor:pointer;">✨ Chấm Gemini</button>`)}
                 </div>
+                ${(c.ai_score_status === 'error' || c.ai_score_error) ? `<div style="font-size:11px;color:#B91C1C;background:#FEF2F2;border:1px solid #FECACA;border-radius:6px;padding:5px 8px;margin-bottom:8px;">${esc(c.ai_score_error || 'Lỗi kết nối Gemini AI')} <button type="button" class="btn-ai-score" data-id="${c.id}" style="margin-left:6px;padding:1px 6px;border-radius:4px;border:1px solid #FECACA;background:#fff;color:#B91C1C;font-size:10.5px;font-weight:700;cursor:pointer;">Thử lại</button></div>` : ''}
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
                   <button type="button" class="btn-secondary btn-sm btn-edit-cand" data-id="${c.id}" style="flex:1;justify-content:center;display:inline-flex;align-items:center;gap:4px;">${icon('pencil', 'xs')} <span>Xử lý</span></button>
                   <button type="button" class="btn-secondary btn-sm btn-resend-mail" data-id="${c.id}" style="display:inline-flex;align-items:center;gap:4px;" ${!c.email ? 'disabled' : ''}>${icon('mail', 'xs')} <span>Gmail</span></button>
@@ -372,6 +384,29 @@ export async function renderRecruitment(el, me) {
             toast(err.message || 'Lỗi gửi Gmail', 'error');
             btn.disabled = false;
             btn.innerHTML = `${icon('mail', 'xs')} <span>Gửi Gmail</span>`;
+          }
+        });
+      });
+
+      listEl.querySelectorAll('.btn-ai-score').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const id = Number(btn.dataset.id);
+          const origHtml = btn.innerHTML;
+          btn.disabled = true;
+          btn.textContent = 'Đang chấm...';
+          try {
+            const res = await api.scoreCandidateAi(id);
+            if (res.ok) {
+              toast(`Gemini đã chấm xong: ${res.ai_fit_score}/100 (${res.ai_recommendation})`, 'success');
+            } else {
+              toast(`Lỗi Gemini: ${res.ai_score_error || res.error || 'Không thể chấm điểm'}`, 'error');
+            }
+            allCandidates = [];
+            await loadCandidates(true);
+          } catch (err) {
+            toast(`Lỗi chấm điểm Gemini: ${err.message || 'Không rõ nguyên nhân'}`, 'error');
+            btn.disabled = false;
+            btn.innerHTML = origHtml;
           }
         });
       });
@@ -434,6 +469,7 @@ export async function renderRecruitment(el, me) {
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
                   <button type="button" class="btn-secondary btn-sm btn-copy-job-link" data-slug="${esc(j.slug)}" style="display:inline-flex;align-items:center;gap:5px;">${icon('link', 'xs')} <span>Copy link</span></button>
                   ${canManageAll ? `
+                    <button type="button" class="btn-secondary btn-sm btn-edit-job" data-id="${j.id}" style="display:inline-flex;align-items:center;gap:4px;">${icon('pencil', 'xs')} <span>Sửa</span></button>
                     <button type="button" class="btn-secondary btn-sm btn-toggle-job" data-id="${j.id}" data-status="${j.status === 'open' ? 'closed' : 'open'}">${j.status === 'open' ? 'Đóng tin' : 'Mở lại'}</button>
                     <button type="button" class="btn-secondary btn-sm btn-del-job" data-id="${j.id}" style="color:#DC2626;display:inline-flex;align-items:center;" title="Xóa tin">${icon('trash2', 'xs')}</button>
                   ` : ''}
@@ -445,6 +481,12 @@ export async function renderRecruitment(el, me) {
       `;
 
       document.getElementById('btn-new-job')?.addEventListener('click', () => openJobForm(renderJobsTab));
+      bodyEl.querySelectorAll('.btn-edit-job').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const job = jobs.find(x => Number(x.id) === Number(btn.dataset.id));
+          if (job) openJobForm(renderJobsTab, job);
+        });
+      });
       bodyEl.querySelectorAll('.btn-copy-job-link').forEach(btn => {
         btn.addEventListener('click', () => copyText(publicApplyUrl(btn.dataset.slug), 'Đã sao chép link ứng tuyển riêng cho vị trí này!'));
       });
@@ -535,6 +577,16 @@ export async function renderRecruitment(el, me) {
             <div id="auto-resend-wrap" style="display:${settings.provider === 'resend' ? 'block' : 'none'};">
               <label class="field-label">Resend API Key ${settings.has_resend_api_key ? `<span style="color:#10B981;">(Đã lưu: ${esc(settings.resend_api_key_masked)})</span>` : ''}</label>
               <input id="auto-resend-key" class="input" type="password" placeholder="re_xxxxxxxxx" style="width:100%;"/>
+            </div>
+
+            <div style="padding:10px 12px;background:#F8FAFC;border-radius:10px;border:1px solid #E2E8F0;">
+              <label class="field-label" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <span>Gemini API Key (Chấm điểm Fit Score ứng viên)</span>
+                ${settings.has_gemini_api_key
+                  ? `<span style="padding:2px 8px;border-radius:999px;background:#ECFDF5;color:#047857;font-size:11px;font-weight:700;">Đã kết nối (${settings.gemini_api_key_source === 'settings' ? `Cài đặt: ${esc(settings.gemini_api_key_masked)}` : 'Worker Env'})</span>`
+                  : `<span style="padding:2px 8px;border-radius:999px;background:#FEF2F2;color:#DC2626;font-size:11px;font-weight:700;">⚠ Chưa cấu hình — Gemini sẽ báo lỗi</span>`}
+              </label>
+              <input id="auto-gemini-key" class="input" type="password" placeholder="AIzaSy... (Để trống nếu giữ nguyên hoặc dùng GEMINI_API_KEY của Worker)" style="width:100%;margin-top:4px;"/>
             </div>
 
             <div style="display:flex;gap:18px;flex-wrap:wrap;padding:10px 12px;background:#F8FAFC;border-radius:10px;border:1px solid #E2E8F0;">
@@ -650,6 +702,7 @@ export async function renderRecruitment(el, me) {
             webhook_secret: document.getElementById('auto-webhook-secret').value.trim(),
             reply_to_email: document.getElementById('auto-reply-to').value.trim(),
             resend_api_key: document.getElementById('auto-resend-key')?.value.trim() || '',
+            gemini_api_key: document.getElementById('auto-gemini-key')?.value.trim() || '',
             auto_reply_enabled: document.getElementById('auto-reply-enabled').checked,
             auto_stage_email_enabled: document.getElementById('auto-stage-enabled').checked,
             subject_applied: document.getElementById('auto-subject-applied').value,
@@ -1064,64 +1117,85 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
   });
 }
 
-function openJobForm(onSaved) {
-  openModal('Đăng vị trí tuyển dụng công khai', `
+function openJobForm(onSaved, existingJob = null) {
+  const isEdit = Boolean(existingJob && existingJob.id);
+  openModal(isEdit ? `Chỉnh sửa vị trí — ${existingJob.title}` : 'Đăng vị trí tuyển dụng công khai', `
     <form id="job-modal-form" style="display:flex;flex-direction:column;gap:12px;">
       <div>
         <label class="field-label">Tên vị trí *</label>
-        <input id="jf-title" class="input" required placeholder="VD: Chuyên viên SEO & Content Marketing" style="width:100%;"/>
+        <input id="jf-title" class="input" required value="${esc(existingJob?.title || '')}" placeholder="VD: Chuyên viên SEO & Content Marketing" style="width:100%;"/>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
         <div>
           <label class="field-label">Phòng ban</label>
           <select id="jf-dept" class="input" style="width:100%;">
-            ${DEPT_LIST.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
+            ${DEPT_LIST.map(d => `<option value="${esc(d)}" ${existingJob?.department === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}
           </select>
         </div>
         <div>
           <label class="field-label">Mức lương</label>
-          <input id="jf-salary" class="input" value="15 – 22 triệu" style="width:100%;"/>
+          <input id="jf-salary" class="input" value="${esc(existingJob?.salary_range || '15 – 22 triệu')}" style="width:100%;"/>
         </div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
         <div>
           <label class="field-label">Địa điểm làm việc</label>
-          <input id="jf-location" class="input" value="TP. Hồ Chí Minh (Văn phòng)" style="width:100%;"/>
+          <input id="jf-location" class="input" value="${esc(existingJob?.location || 'TP. Hồ Chí Minh (Văn phòng)')}" style="width:100%;"/>
         </div>
         <div>
           <label class="field-label">Hình thức</label>
-          <input id="jf-type" class="input" value="Toàn thời gian" style="width:100%;"/>
+          <input id="jf-type" class="input" value="${esc(existingJob?.employment_type || 'Toàn thời gian')}" style="width:100%;"/>
         </div>
       </div>
       <div>
         <label class="field-label">Mô tả công việc</label>
-        <textarea id="jf-desc" class="input" rows="3" style="width:100%;"></textarea>
+        ${richTextFieldHTML({
+          id: 'jf-desc',
+          placeholder: 'Dùng thanh định dạng bên trên (**in đậm**, - danh sách, ### tiêu đề) hoặc bấm + Mẫu nhanh...',
+          value: existingJob?.description || '',
+          rows: 4,
+          preset: 'desc',
+        })}
       </div>
       <div>
         <label class="field-label">Yêu cầu ứng viên</label>
-        <textarea id="jf-req" class="input" rows="3" style="width:100%;"></textarea>
+        ${richTextFieldHTML({
+          id: 'jf-req',
+          placeholder: 'Nhập yêu cầu kỹ năng, kinh nghiệm & quyền lợi. Bấm Xem trước để kiểm tra hiển thị...',
+          value: existingJob?.requirements || '',
+          rows: 4,
+          preset: 'req',
+        })}
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
         <button type="button" class="btn-secondary btn-sm" id="jf-cancel">Hủy</button>
-        <button type="submit" class="btn-primary btn-sm">Đăng tin tuyển dụng</button>
+        <button type="submit" class="btn-primary btn-sm">${isEdit ? 'Lưu thay đổi' : 'Đăng tin tuyển dụng'}</button>
       </div>
     </form>
-  `);
+  `, 'lg');
+  const formEl = document.getElementById('job-modal-form');
+  if (formEl) bindRichTextEditors(formEl);
   document.getElementById('jf-cancel')?.addEventListener('click', closeModal);
-  document.getElementById('job-modal-form')?.addEventListener('submit', async (e) => {
+  formEl?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const payload = {
+      title: document.getElementById('jf-title').value.trim(),
+      department: document.getElementById('jf-dept').value,
+      salary_range: document.getElementById('jf-salary').value.trim(),
+      location: document.getElementById('jf-location').value.trim(),
+      employment_type: document.getElementById('jf-type').value.trim(),
+      description: document.getElementById('jf-desc').value.trim(),
+      requirements: document.getElementById('jf-req').value.trim(),
+      status: existingJob?.status || 'open',
+    };
     try {
-      await api.createRecruitmentJob({
-        title: document.getElementById('jf-title').value.trim(),
-        department: document.getElementById('jf-dept').value,
-        salary_range: document.getElementById('jf-salary').value.trim(),
-        location: document.getElementById('jf-location').value.trim(),
-        employment_type: document.getElementById('jf-type').value.trim(),
-        description: document.getElementById('jf-desc').value.trim(),
-        requirements: document.getElementById('jf-req').value.trim(),
-        status: 'open',
-      });
-      toast('Đã đăng vị trí tuyển dụng lên trang công khai!', 'success');
+      if (isEdit) {
+        await api.updateRecruitmentJob(existingJob.id, payload);
+        toast('Đã cập nhật vị trí tuyển dụng!', 'success');
+      } else {
+        await api.createRecruitmentJob(payload);
+        toast('Đã đăng vị trí tuyển dụng lên trang công khai!', 'success');
+      }
       closeModal();
       onSaved?.();
     } catch (err) {
