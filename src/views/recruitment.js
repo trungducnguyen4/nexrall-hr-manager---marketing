@@ -236,17 +236,27 @@ export async function renderRecruitment(el, me) {
             <table class="recruit-grid-table">
               <thead>
                 <tr>
-                  <th style="width:28%;">Ứng viên</th>
-                  <th style="width:24%;">Vị trí &amp; Phòng ban</th>
-                  <th style="width:18%;">Trạng thái &amp; Gmail</th>
-                  <th style="width:16%;">Ngày nộp / Lịch PV</th>
-                  <th style="width:14%;text-align:right;">Thao tác</th>
+                  <th style="width:23%;">Ứng viên</th>
+                  <th style="width:21%;">Vị trí &amp; CV</th>
+                  <th style="width:22%;">AI Gemini &amp; Ngân sách</th>
+                  <th style="width:14%;">Trạng thái &amp; Gmail</th>
+                  <th style="width:11%;">Ngày nộp / PV</th>
+                  <th style="width:9%;text-align:right;">Thao tác</th>
                 </tr>
               </thead>
               <tbody>
                 ${(pageData.rows || []).map(c => {
                   const st = stageInfo(c.stage);
                   const initials = String(c.name || '?').trim().split(/\s+/).slice(-2).map(w => w[0]?.toUpperCase() || '').join('').slice(0, 2);
+                  const cvHref = c.cv_storage_key ? `/api/candidates/${c.id}/cv` : (c.cv_url || '');
+                  const cvLabel = c.cv_original_filename ? c.cv_original_filename.slice(0, 22) : 'Xem CV';
+                  const hasSalary = Boolean(String(c.expected_salary || '').trim());
+                  const overBudget = Number(c.salary_over_budget) === 1;
+                  const budgetBadge = overBudget
+                    ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#FEF3C7;color:#B45309;border:1px solid #F59E0B;font-size:11px;font-weight:700;">Vượt trần BGĐ</span>`
+                    : (hasSalary
+                      ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#ECFDF5;color:#047857;border:1px solid #A7F3D0;font-size:11px;font-weight:700;">Trong ngân sách</span>`
+                      : `<span style="font-size:11px;color:#94A3B8;">Lương thỏa thuận</span>`);
                   return `
                     <tr>
                       <td>
@@ -261,29 +271,35 @@ export async function renderRecruitment(el, me) {
                               ${c.email ? `<span style="overflow:hidden;text-overflow:ellipsis;">${esc(c.email)}</span>` : ''}
                               ${c.phone ? `<span style="font-variant-numeric:tabular-nums;">${esc(c.phone)}</span>` : ''}
                             </div>
-                            ${c.ai_summary ? `
-                              <div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#FFF8F6;border:1px solid #FED7CC;font-size:11.5px;color:#334155;line-height:1.45;">
-                                <strong style="color:#C8361A;">AI Scan:</strong> ${esc(c.ai_summary.slice(0, 140))}${c.ai_summary.length > 140 ? '…' : ''}
-                              </div>
-                            ` : ''}
-                            ${c.notes ? `<div style="margin-top:5px;font-size:11.5px;color:#64748B;font-style:italic;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(c.notes)}">Ghi chú: ${esc(c.notes)}</div>` : ''}
+                            ${c.notes ? `<div style="margin-top:5px;font-size:11.5px;color:#64748B;font-style:italic;max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(c.notes)}">Ghi chú: ${esc(c.notes)}</div>` : ''}
                           </div>
                         </div>
                       </td>
                       <td>
                         <div style="font-weight:600;color:#1E293B;line-height:1.35;">${esc(c.position || 'Chưa rõ vị trí')}</div>
                         <div style="font-size:12px;color:#64748B;margin-top:3px;">${esc(c.department || '—')}</div>
-                        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;font-size:11.5px;color:#475569;">
+                        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;font-size:11.5px;color:#475569;align-items:center;">
                           ${c.experience_years ? `<span style="padding:1px 6px;border-radius:4px;background:#F1F5F9;">${esc(c.experience_years)}</span>` : ''}
-                          ${c.expected_salary ? `<span style="padding:1px 6px;border-radius:4px;background:#F1F5F9;">${esc(c.expected_salary)}</span>` : ''}
-                          ${c.cv_url ? `<a href="${esc(c.cv_url)}" target="_blank" rel="noopener" style="color:#EE4D2D;font-weight:600;text-decoration:none;">Xem CV &rarr;</a>` : ''}
+                          ${cvHref
+                            ? `<a href="${esc(cvHref)}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:6px;background:#FFF3F0;color:#EE4D2D;border:1px solid #FECACA;font-weight:700;font-size:11px;text-decoration:none;">${icon('fileText', 'xs')} <span>${esc(cvLabel)}</span></a>`
+                            : `<span style="font-size:11px;color:#94A3B8;">Chưa có CV</span>`}
+                        </div>
+                      </td>
+                      <td>
+                        <div style="display:flex;flex-direction:column;align-items:flex-start;gap:5px;">
+                          <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
+                            ${aiFitBadgeHTML(c.ai_fit_score, c.ai_recommendation) || `<span style="padding:2px 7px;border-radius:999px;background:#F1F5F9;color:#64748B;font-size:11px;font-weight:600;">Chờ Gemini chấm</span>`}
+                            ${budgetBadge}
+                          </div>
+                          ${hasSalary ? `<div style="font-size:11.5px;color:#334155;">Kỳ vọng: <strong>${esc(c.expected_salary)}</strong></div>` : ''}
+                          ${c.alt_position_suggested ? `<div style="padding:2px 7px;border-radius:6px;background:#F5F3FF;color:#6D28D9;font-size:11px;font-weight:600;">Gợi ý: ${esc(c.alt_position_suggested)}</div>` : ''}
+                          ${c.ai_summary ? `<div style="font-size:11.5px;color:#475569;line-height:1.4;max-width:260px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;" title="${esc(c.ai_summary)}">${esc(c.ai_summary)}</div>` : ''}
                         </div>
                       </td>
                       <td>
                         <div style="display:flex;flex-direction:column;align-items:flex-start;gap:5px;">
                           <span style="padding:3px 10px;border-radius:999px;background:${st.bg};color:${st.color};font-size:11.5px;font-weight:700;white-space:nowrap;">${esc(st.label)}</span>
                           ${emailBadgeHTML(c.email_status)}
-                          ${aiFitBadgeHTML(c.ai_fit_score, c.ai_recommendation)}
                         </div>
                       </td>
                       <td style="font-size:12px;color:#475569;font-variant-numeric:tabular-nums;">

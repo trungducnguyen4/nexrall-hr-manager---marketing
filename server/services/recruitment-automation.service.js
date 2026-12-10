@@ -107,6 +107,8 @@ export async function ensureRecruitmentSchema(env) {
     "ALTER TABLE candidates ADD COLUMN offer_salary TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN offer_probation TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN offer_deadline TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN salary_over_budget INTEGER DEFAULT 0",
+    "ALTER TABLE candidates ADD COLUMN alt_position_suggested TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN offer_probation_salary TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN leader_verdict TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN leader_proposed_salary TEXT DEFAULT ''",
@@ -343,13 +345,48 @@ function utf8ToBase64(str) {
   return btoa(binary);
 }
 
+export function parseSalaryMillions(text) {
+  const s = String(text || '').toLowerCase().replace(/\./g, '').replace(/,/g, '');
+  const nums = s.match(/\d+/g);
+  if (!nums || !nums.length) return null;
+  const maxVal = Math.max(...nums.map(n => Number(n)).filter(Number.isFinite));
+  if (!Number.isFinite(maxVal) || maxVal <= 0) return null;
+  return maxVal >= 1000000 ? maxVal / 1000000 : maxVal;
+}
+
+export function evaluateSalaryBudget(expectedSalaryText, jobSalaryRangeText = '', department = '') {
+  const expectedM = parseSalaryMillions(expectedSalaryText);
+  if (expectedM === null) return { overBudget: 0, budgetMax: null };
+  let budgetMax = parseSalaryMillions(jobSalaryRangeText);
+  if (budgetMax === null) {
+    const d = String(department || '').toLowerCase();
+    if (d.includes('marketing')) budgetMax = 25;
+    else if (d.includes('nội dung') || d.includes('sản xuất')) budgetMax = 18;
+    else if (d.includes('hcns') || d.includes('nhân sự')) budgetMax = 16;
+    else budgetMax = 25;
+  }
+  return { overBudget: expectedM > budgetMax * 1.2 ? 1 : 0, budgetMax };
+}
+
+function formatOfferSalary(val) {
+  const raw = String(val || '').trim();
+  if (!raw) return 'Theo thỏa thuận khi phỏng vấn (Lương Gross)';
+  if (/^\d+$/.test(raw)) {
+    const n = Number(raw);
+    if (n > 0 && n < 200) return `${n}.000.000 VNĐ/tháng (Gross)`;
+    if (n >= 1000000) return `${n.toLocaleString('vi-VN')} VNĐ/tháng (Gross)`;
+  }
+  return raw;
+}
+
 export function buildOfferLetterHtml({ candidate, companyName, senderName, replyToEmail }) {
   const appCode = candidate?.application_code || generateApplicationCode(candidate?.id || 0);
   const today = new Date();
   const dateStr = `ngày ${String(today.getDate()).padStart(2, '0')} tháng ${String(today.getMonth() + 1).padStart(2, '0')} năm ${today.getFullYear()}`;
   const startDate = candidate?.offer_start_date || 'Theo thỏa thuận cùng Phòng HCNS';
-  const salary = candidate?.offer_salary || candidate?.expected_salary || 'Theo thỏa thuận khi phỏng vấn';
-  const probation = candidate?.offer_probation || '02 tháng (hưởng 85% mức lương chính thức)';
+  const salary = formatOfferSalary(candidate?.offer_salary || candidate?.expected_salary);
+  const probation = candidate?.offer_probation || 'Tối đa 60 ngày (áp dụng theo Điều 25 BLLĐ 2019 — chỉ thử việc 01 lần)';
+  const probationSalary = candidate?.offer_probation_salary || 'Ít nhất bằng 85% mức lương chính thức (theo Điều 26 BLLĐ 2019)';
   const deadline = candidate?.offer_deadline || 'Trong vòng 03 ngày làm việc kể từ ngày nhận thư';
   const workLocation = candidate?.interview_location || 'Văn phòng NetViet Media — TP. Hồ Chí Minh';
 
@@ -372,9 +409,10 @@ export function buildOfferLetterHtml({ candidate, companyName, senderName, reply
     .info-table { width:100%; border-collapse:collapse; margin-top:6px; }
     .info-table td { padding:7px 10px; border-bottom:1px solid #f1f5f9; vertical-align:top; }
     .info-table td:first-child { width:34%; font-weight:700; color:#334155; }
-    .sign-grid { display:flex; justify-content:space-between; gap:24px; margin-top:32px; padding-top:18px; border-top:1px dashed #cbd5e1; }
+    .legal-box { margin:16px 0; padding:12px 14px; border-radius:8px; background:#f8fafc; border:1px solid #cbd5e1; font-size:12.5px; color:#334155; }
+    .sign-grid { display:flex; justify-content:space-between; gap:24px; margin-top:30px; padding-top:18px; border-top:1px dashed #cbd5e1; }
     .sign-box { width:46%; text-align:center; }
-    .sign-space { height:68px; }
+    .sign-space { height:64px; }
     @media print { body { background:#fff; padding:0; } .sheet { border:none; box-shadow:none; padding:12mm; } }
   </style>
 </head>
@@ -393,13 +431,13 @@ export function buildOfferLetterHtml({ candidate, companyName, senderName, reply
 
     <div class="title">
       <h1>THƯ MỜI NHẬN VIỆC</h1>
-      <div class="sub">(JOB OFFER LETTER)</div>
+      <div class="sub">(JOB OFFER LETTER — Căn cứ Bộ luật Lao động số 45/2019/QH14)</div>
     </div>
 
     <p><strong>Kính gửi Anh/Chị:</strong> <strong>${escapeHtml(candidate?.name || 'Ứng viên')}</strong><br/>
     <strong>Email:</strong> ${escapeHtml(candidate?.email || '—')} &nbsp;|&nbsp; <strong>Số điện thoại:</strong> ${escapeHtml(candidate?.phone || '—')}</p>
 
-    <p>Thay mặt Ban Giám đốc và Phòng Hành chính Nhân sự <strong>${escapeHtml(companyName || 'NetViet Marketing Pro')}</strong>, chúng tôi xin chúc mừng Anh/Chị đã xuất sắc vượt qua các vòng phỏng vấn và trân trọng gửi lời mời Anh/Chị chính thức gia nhập đội ngũ của chúng tôi với các thông tin chi tiết sau:</p>
+    <p>Thay mặt Ban Giám đốc và Phòng Hành chính Nhân sự <strong>${escapeHtml(companyName || 'NetViet Marketing Pro')}</strong>, chúng tôi xin chúc mừng Anh/Chị đã xuất sắc vượt qua các vòng phỏng vấn và trân trọng gửi lời mời Anh/Chị chính thức gia nhập đội ngũ của chúng tôi với các điều kiện dự kiến sau:</p>
 
     <div class="section">
       <h2>1. Thông tin công việc</h2>
@@ -414,31 +452,36 @@ export function buildOfferLetterHtml({ candidate, companyName, senderName, reply
       <h2>2. Thời gian làm việc &amp; Ngày nhận việc</h2>
       <table class="info-table">
         <tr><td>Ngày dự kiến nhận việc</td><td><strong>${escapeHtml(startDate)}</strong></td></tr>
-        <tr><td>Giờ làm việc tiêu chuẩn</td><td>Thứ 2 – Thứ 6 (Sáng: 08:30 – 12:00, Chiều: 13:30 – 17:30)</td></tr>
+        <tr><td>Giờ làm việc tiêu chuẩn</td><td>Thứ 2 – Thứ 6 (Sáng: 08:30 – 12:00, Chiều: 13:30 – 17:30; không quá 48 giờ/tuần theo Điều 105 BLLĐ 2019).</td></tr>
       </table>
     </div>
 
     <div class="section">
-      <h2>3. Chế độ lương thưởng &amp; Phúc lợi</h2>
+      <h2>3. Chế độ Thử việc, Lương thưởng &amp; Bảo hiểm (Điều 24–27 BLLĐ 2019)</h2>
       <table class="info-table">
-        <tr><td>Mức lương đề xuất</td><td><strong>${escapeHtml(salary)}</strong></td></tr>
-        <tr><td>Thời gian thử việc</td><td><strong>${escapeHtml(probation)}</strong></td></tr>
-        <tr><td>Phúc lợi &amp; Bảo hiểm</td><td>Tham gia đầy đủ BHXH, BHYT, BHTN theo Bộ luật Lao động sau thử việc; thưởng KPI, lương tháng 13, phép năm và các hoạt động nội bộ.</td></tr>
+        <tr><td>Mức lương chính thức</td><td><strong>${escapeHtml(salary)}</strong></td></tr>
+        <tr><td>Thời gian thử việc (Điều 25)</td><td><strong>${escapeHtml(probation)}</strong></td></tr>
+        <tr><td>Lương thử việc (Điều 26)</td><td><strong>${escapeHtml(probationSalary)}</strong></td></tr>
+        <tr><td>Kết thúc thử việc (Điều 27)</td><td>Công ty thông báo kết quả thử việc trước khi hết hạn. Trong thời gian thử việc, mỗi bên có quyền hủy bỏ thỏa thuận thử việc mà không cần báo trước và không phải bồi thường.</td></tr>
+        <tr><td>BHXH &amp; Phúc lợi</td><td>Ký Hợp đồng lao động chính thức và tham gia đầy đủ BHXH, BHYT, BHTN theo quy định ngay khi đạt thử việc; hưởng thưởng KPI, lương tháng 13, 12 ngày phép năm.</td></tr>
       </table>
     </div>
 
     <div class="section">
       <h2>4. Hồ sơ cần chuẩn bị vào ngày nhận việc</h2>
       <ul style="margin:6px 0 0 18px;padding:0;">
-        <li>Căn cước công dân (bản sao công chứng).</li>
-        <li>Sơ yếu lý lịch có xác nhận địa phương (trong vòng 06 tháng).</li>
+        <li>Căn cước công dân (bản sao công chứng) &amp; Thông tin tài khoản ngân hàng nhận lương.</li>
+        <li>Sơ yếu lý lịch có xác nhận địa phương (trong vòng 06 tháng) &amp; Giấy khám sức khỏe.</li>
         <li>Bằng cấp / chứng chỉ liên quan (bản sao) và 02 ảnh thẻ 3x4.</li>
       </ul>
     </div>
 
     <div class="section">
-      <h2>5. Thời hạn xác nhận Thư mời nhận việc</h2>
-      <p>Anh/Chị vui lòng phản hồi xác nhận đồng ý nhận việc (qua email này hoặc ký xác nhận bên dưới) <strong>trước ${escapeHtml(deadline)}</strong>. Mọi thắc mắc xin liên hệ <strong>${escapeHtml(senderName || 'Phòng HCNS')}</strong>${replyToEmail ? ` (${escapeHtml(replyToEmail)})` : ''}.</p>
+      <h2>5. Thời hạn xác nhận &amp; Giá trị pháp lý</h2>
+      <p>Anh/Chị vui lòng phản hồi xác nhận đồng ý nhận việc (qua Email hoặc ký tên bên dưới) <strong>trước ${escapeHtml(deadline)}</strong>. Mọi thắc mắc xin liên hệ <strong>${escapeHtml(senderName || 'Phòng HCNS')}</strong>${replyToEmail ? ` (${escapeHtml(replyToEmail)})` : ''}.</p>
+      <div class="legal-box">
+        <strong>Lưu ý pháp lý &amp; Bảo mật:</strong> Thư mời nhận việc này là thỏa thuận tiền hợp đồng, <em>chưa thay thế Hợp đồng thử việc / Hợp đồng lao động</em> theo Điều 14 &amp; Điều 24 Bộ luật Lao động 2019 (hai bên sẽ ký kết Hợp đồng chính thức vào ngày nhận việc). Thông tin về mức lương và đãi ngộ trong thư này cần được bảo mật tuyệt đối.
+      </div>
     </div>
 
     <div class="sign-grid">
