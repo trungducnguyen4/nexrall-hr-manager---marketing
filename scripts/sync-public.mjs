@@ -42,8 +42,18 @@ for (const fileName of filesToCopy) {
   const srcFile = path.join(root, fileName);
   const destFile = path.join(pub, fileName);
   if (fs.existsSync(srcFile)) {
-    fs.copyFileSync(srcFile, destFile);
-    console.log(`  -> Copied file: ${fileName}`);
+    if (fileName === 'sw.js') {
+      const buildId = (process.env.GITHUB_SHA || '').slice(0, 8) || String(Date.now());
+      const swContent = fs.readFileSync(srcFile, 'utf8').replace(
+        /const CACHE = '[^']+';/,
+        `const CACHE = 'netviet-hr-build-${buildId}';`
+      );
+      fs.writeFileSync(destFile, swContent, 'utf8');
+      console.log(`  -> Copied & auto-stamped sw.js (CACHE = netviet-hr-build-${buildId})`);
+    } else {
+      fs.copyFileSync(srcFile, destFile);
+      console.log(`  -> Copied file: ${fileName}`);
+    }
   } else {
     console.warn(`  [WARN] File not found: ${fileName}`);
   }
