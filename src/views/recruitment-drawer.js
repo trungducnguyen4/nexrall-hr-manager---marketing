@@ -49,21 +49,29 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
   root.id = DRAWER_ID;
   root.innerHTML = `
     <style>
-      #${DRAWER_ID} { position:fixed; inset:0; z-index:1200; display:flex; justify-content:flex-end; background:rgba(15,23,42,0.48); backdrop-filter:blur(2px); }
-      .nv-drawer-panel { width:min(85vw, 1280px); max-width:100vw; height:100vh; background:#FFFFFF; display:flex; flex-direction:column; box-shadow:-12px 0 40px rgba(15,23,42,0.2); animation:nvDrawerIn 0.18s ease-out; }
+      #${DRAWER_ID} { position:fixed; inset:0; z-index:10050; display:flex; justify-content:flex-end; background:rgba(15,23,42,0.48); backdrop-filter:blur(2px); }
+      .nv-drawer-panel { width:min(85vw, 1280px); max-width:100vw; height:100vh; background:#FFFFFF; display:flex; flex-direction:column; box-shadow:-12px 0 40px rgba(15,23,42,0.2); animation:nvDrawerIn 0.18s ease-out; box-sizing:border-box; overflow:hidden; }
+      .nv-drawer-panel *, .nv-drawer-panel *::before, .nv-drawer-panel *::after { box-sizing:border-box; }
       @keyframes nvDrawerIn { from { transform:translateX(36px); opacity:0.6; } to { transform:translateX(0); opacity:1; } }
       .nv-drawer-head { padding:14px 20px; border-bottom:1px solid #E2E8F0; background:#FFFFFF; flex-shrink:0; display:flex; flex-direction:column; gap:10px; }
-      .nv-drawer-split { flex:1; min-height:0; display:grid; grid-template-columns:58% 42%; }
-      .nv-drawer-left { border-right:1px solid #E2E8F0; display:flex; flex-direction:column; min-height:0; background:#F8FAFC; }
-      .nv-drawer-right { display:flex; flex-direction:column; min-height:0; background:#FFFFFF; }
-      .nv-drawer-tabs { display:flex; gap:4px; padding:10px 16px 0; border-bottom:1px solid #E2E8F0; background:#FFFFFF; flex-shrink:0; }
+      .nv-drawer-split { flex:1; min-height:0; display:grid; grid-template-columns:58% 42%; overflow:hidden; }
+      .nv-drawer-left { border-right:1px solid #E2E8F0; display:flex; flex-direction:column; min-height:0; min-width:0; background:#F8FAFC; }
+      .nv-drawer-right { display:flex; flex-direction:column; min-height:0; min-width:0; background:#FFFFFF; }
+      .nv-drawer-tabs { display:flex; gap:4px; padding:10px 16px 0; border-bottom:1px solid #E2E8F0; background:#FFFFFF; flex-shrink:0; overflow-x:auto; }
       .nv-drawer-tab { border:none; background:transparent; padding:8px 12px; font-size:12.5px; font-weight:600; color:#64748B; border-bottom:2px solid transparent; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
       .nv-drawer-tab.active { color:#EE4D2D; border-bottom-color:#EE4D2D; }
-      .nv-drawer-scroll { flex:1; min-height:0; overflow-y:auto; padding:16px 18px; }
+      .nv-drawer-scroll { flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; padding:16px 18px; }
+      .nv-drawer-grid-2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+      .nv-cv-iframe { width:100%; flex:1; min-height:540px; border:1px solid #CBD5E1; border-radius:10px; background:#FFFFFF; }
       @media (max-width: 960px) {
-        .nv-drawer-panel { width:100vw; }
-        .nv-drawer-split { grid-template-columns:1fr; overflow-y:auto; }
-        .nv-drawer-left { border-right:none; border-bottom:1px solid #E2E8F0; min-height:360px; }
+        .nv-drawer-panel { width:100vw; max-width:100vw; overflow-y:auto; overflow-x:hidden; }
+        .nv-drawer-head { padding:12px 14px; }
+        .nv-drawer-split { display:flex; flex-direction:column; overflow:visible; flex:none; }
+        .nv-drawer-left { border-right:none; border-bottom:1px solid #E2E8F0; flex:none; min-height:0; }
+        .nv-drawer-right { flex:none; min-height:0; }
+        .nv-drawer-scroll { overflow:visible; padding:12px 14px; }
+        .nv-cv-iframe { display:none; }
+        .nv-drawer-grid-2 { grid-template-columns:1fr; }
       }
     </style>
     <div class="nv-drawer-panel" role="dialog" aria-modal="true">
@@ -186,7 +194,7 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
                   <span style="font-size:12px;color:#64748B;">Xem trực tiếp tài liệu CV ứng viên</span>
                   <a href="${esc(cand.cv_storage_key ? `/api/candidates/${cand.id}/cv?disposition=attachment` : cand.cv_url)}" target="_blank" rel="noopener" class="btn-secondary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px;">${icon('externalLink', 'xs')} <span>Mở tab mới / Tải về</span></a>
                 </div>
-                <iframe src="${esc(cvEmbed)}" style="width:100%;flex:1;min-height:540px;border:1px solid #CBD5E1;border-radius:10px;background:#FFFFFF;" title="CV Preview"></iframe>
+                <iframe src="${esc(cvEmbed)}" class="nv-cv-iframe" title="CV Preview"></iframe>
               ` : `
                 <div style="padding:36px 20px;text-align:center;background:#FFFFFF;border:1px dashed #CBD5E1;border-radius:12px;color:#64748B;">
                   <div style="margin-bottom:8px;">${icon('fileText', 'lg')}</div>
@@ -300,7 +308,7 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
                     <input id="nv-sch-at" type="datetime-local" class="input" value="${esc(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(cand.interview_at || '') ? cand.interview_at.slice(0, 16) : '')}" style="width:100%;"/>
                     ${cand.interview_at && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(cand.interview_at) ? `<div style="font-size:11px;color:#64748B;margin-top:3px;">Lịch cũ: ${esc(cand.interview_at)}</div>` : ''}
                   </div>
-                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                  <div class="nv-drawer-grid-2">
                     <div>
                       <label class="field-label">Hình thức</label>
                       <select id="nv-sch-mode" class="input" style="width:100%;">
@@ -325,7 +333,7 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
 
                 <div style="padding:12px;border-radius:10px;background:#F0FDF4;border:1px solid #BBF7D0;display:flex;flex-direction:column;gap:10px;">
                   <div style="font-size:12.5px;font-weight:700;color:#166534;">Thông tin Offer (tự sinh file PDF Thư mời nhận việc đính kèm)</div>
-                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                  <div class="nv-drawer-grid-2">
                     <div>
                       <label class="field-label">Lương thử việc</label>
                       <input id="nv-off-prob-sal" class="input" value="${esc(cand.offer_probation_salary || '')}" placeholder="VD: 15.300.000 VNĐ (85%)" style="width:100%;"/>

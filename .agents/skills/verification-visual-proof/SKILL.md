@@ -61,6 +61,15 @@ flowchart TD
 - **Kiểm tra đa kích thước màn hình**:
   - Desktop Viewport: `1440x900` (kiểm tra bố cục rộng, không vỡ bảng dữ liệu).
   - Mobile Viewport: `390x844` (kiểm tra Bottom Nav Bar PWA, touch target $\ge 44px$, không bị thanh cuộn ngang vỡ màn hình).
+- **CỔNG TỰ KIỂM ĐỊNH ẢNH BẮT BUỘC (Mandatory Visual Self-Review Gate)**:
+  - **BẮT BUỘC mở xem trực tiếp TỪNG ảnh đã chụp bằng `read_file` TRƯỚC KHI `git commit` hoặc đính kèm vào PR**. Không bao giờ tin mù quáng vào lời mô tả của subagent hay copy ảnh thẳng vào `docs/screenshots/` mà chưa tự nhìn ảnh.
+  - Khi nhìn ảnh, phải tự kiểm tra 5 tiêu chí loại trừ (**chỉ cần vi phạm 1 tiêu chí = FAIL, CẤM COMMIT**):
+    1. **Không tràn ngang (No Horizontal Overflow)**: Không xuất hiện thanh cuộn ngang bất thường, không bị cắt chữ/nút ở mép phải.
+    2. **Không đè phần tử (No Overlap)**: Không bị nút nổi (FAB `Director Insights`), header, hay bottom bar đè lên nút thao tác / nội dung chính.
+    3. **Không vùng đen / khung rỗng bất thường**: Không để iframe/khung preview chiếm hết màn hình mobile đẩy form ra khỏi khung nhìn.
+    4. **Thấy rõ 100% tính năng vừa sửa**: Mọi nút mới, trạng thái mới, bảng/modal mới phải hiển thị trọn vẹn, sắc nét trong khung hình.
+    5. **Đủ Layout Shell**: Có đầy đủ Sidebar/Header/Navigation của app thật.
+  - Nếu phát hiện BẤT KỲ lỗi nào khi kiểm tra ảnh → **BẮT BUỘC sửa CSS/UI thật, rebuild, chụp lại ảnh mới, và mở `read_file` xác nhận lại lần nữa** cho đến khi ảnh sạch 100% mới được commit và mở/cập nhật PR.
 
 ### Trụ Cột 4: Xác minh phân quyền vai trò (Role Authorization Proof)
 - Kiểm tra tính năng với ít nhất **2 tài khoản có vai trò khác nhau**:
