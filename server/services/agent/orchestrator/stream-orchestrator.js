@@ -13,7 +13,7 @@ import { buildPersonaSystemPrompt } from '../personas/index.js';
 import { getToolsForPersona } from '../tools/tool-registry.js';
 import { executeTool, verifyToolAuthorization } from '../tools/tools.executor.js';
 import { executeDeepEmployeeLookup } from '../directory/directory-lookup.service.js';
-import { verifyAndCleanCitations, stripFollowUpSuggestions } from '../postprocessing/text-cleaner.js';
+import { verifyAndCleanCitations, stripFollowUpSuggestions, verifyFactualGrounding } from '../postprocessing/text-cleaner.js';
 import { parseRelativeDate } from '../tools/tool-helpers.js';
 
 /**
@@ -531,6 +531,10 @@ export async function runCopilotTurnStream(env, {
 
   // P1.4: Citation Grounding & Anti-Hallucination Verification
   cleanContent = verifyAndCleanCitations(cleanContent, ragResult.citations);
+  const groundingCheck = verifyFactualGrounding(cleanContent, { toolData, ragResult, query });
+  if (groundingCheck.flagged) {
+    cleanContent = groundingCheck.text;
+  }
 
   // 5. Step 5: Save Telemetry Log to Database (LLMOps)
   await logAiInteraction(env, {

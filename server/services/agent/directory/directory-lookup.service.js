@@ -167,6 +167,8 @@ export async function executeDeepEmployeeLookup(env, {
         noteText = match.note;
       }
     }
+  } else if (intent.type === 'company_roster') {
+    candidates = allUsers;
   } else if (intent.type === 'department') {
     const normDept = stripVietnameseAccents(intent.departmentTarget);
     candidates = allUsers.filter(u => u.department && stripVietnameseAccents(u.department).includes(normDept));
