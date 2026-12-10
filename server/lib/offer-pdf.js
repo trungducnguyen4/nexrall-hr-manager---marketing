@@ -1,7 +1,49 @@
 // ════════════════════════════════════════════════════════════════════════════
-//  Pure-JS Zero-Dependency A4 PDF Generator for NetViet HR Offer Letter
-//  Produces a valid %PDF-1.4 binary with exact xref offsets for Gmail/Chrome
+//  A4 PDF Generator for NetViet HR Offer Letter (BLLĐ 2019)
+//  Primary: pdf-lib + @pdf-lib/fontkit + Be Vietnam Pro (100% Vietnamese diacritics)
+//  Fallback: Pure-JS %PDF-1.4 ASCII generator when offline
 // ════════════════════════════════════════════════════════════════════════════
+import { PDFDocument, rgb } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
+
+const VN_FONT_REGULAR_URL = 'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/bevietnampro/BeVietnamPro-Regular.ttf';
+const VN_FONT_BOLD_URL = 'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/bevietnampro/BeVietnamPro-Bold.ttf';
+let _cachedVnFonts = null;
+
+async function loadVietnameseFonts(fetchImpl = fetch) {
+  if (_cachedVnFonts) return _cachedVnFonts;
+  const [regRes, boldRes] = await Promise.all([
+    fetchImpl(VN_FONT_REGULAR_URL, { signal: AbortSignal.timeout(8000) }),
+    fetchImpl(VN_FONT_BOLD_URL, { signal: AbortSignal.timeout(8000) }),
+  ]);
+  if (!regRes.ok || !boldRes.ok) {
+    throw new Error(`Font fetch HTTP ${regRes.status}/${boldRes.status}`);
+  }
+  const [regBuf, boldBuf] = await Promise.all([regRes.arrayBuffer(), boldRes.arrayBuffer()]);
+  _cachedVnFonts = {
+    regular: new Uint8Array(regBuf),
+    bold: new Uint8Array(boldBuf),
+  };
+  return _cachedVnFonts;
+}
+
+function wrapUnicodeByWidth(text, font, size, maxWidth) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return [''];
+  const lines = [];
+  let cur = '';
+  for (const w of words) {
+    const candidate = cur ? `${cur} ${w}` : w;
+    if (font.widthOfTextAtSize(candidate, size) <= maxWidth) {
+      cur = candidate;
+    } else {
+      if (cur) lines.push(cur);
+      cur = w;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
 
 function toPdfAscii(str) {
   return String(str || '')
@@ -39,11 +81,11 @@ function wrapText(text, maxChars = 78) {
 
 export function formatOfferSalaryText(val) {
   const raw = String(val || '').trim();
-  if (!raw) return 'Theo thoa thuan khi phong van (Luong Gross)';
+  if (!raw) return 'Theo thỏa thuận khi phỏng vấn (Lương Gross)';
   if (/^\d+$/.test(raw)) {
     const n = Number(raw);
-    if (n > 0 && n < 200) return `${n}.000.000 VND/thang (Gross)`;
-    if (n >= 1000000) return `${n.toLocaleString('en-US').replace(/,/g, '.')} VND/thang (Gross)`;
+    if (n > 0 && n < 200) return `${n}.000.000 VNĐ/tháng (Gross)`;
+    if (n >= 1000000) return `${n.toLocaleString('en-US').replace(/,/g, '.')} VNĐ/tháng (Gross)`;
   }
   return raw;
 }
@@ -204,6 +246,144 @@ export function buildOfferLetterPdfBytes({ candidate, companyName, senderName, r
 
 export function bytesToBase64(bytes) {
   let binary = '';
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
   return btoa(binary);
+}
+
+/**
+ * Generates an A4 PDF Offer Letter with full Vietnamese diacritics (Be Vietnam Pro font).
+ * Automatically falls back to the zero-network ASCII PDF generator if font CDN is unreachable.
+ */
+export async function buildOfferLetterPdfBytesAsync({ candidate, companyName, senderName, replyToEmail, fetchImpl = fetch }) {
+  try {
+    const { regular: regBytes, bold: boldBytes } = await loadVietnameseFonts(fetchImpl);
+    const pdfDoc = await PDFDocument.create();
+    pdfDoc.registerFontkit(fontkit);
+    const fontRegular = await pdfDoc.embedFont(regBytes, { subset: true });
+    const fontBold = await pdfDoc.embedFont(boldBytes, { subset: true });
+
+    const page = pdfDoc.addPage([595, 842]);
+    const appCode = candidate?.application_code || `APP-${new Date().getFullYear()}-${String(candidate?.id || 0).padStart(4, '0')}`;
+    const today = new Date();
+    const dateStr = `Ngày ${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}/${today.getFullYear()}`;
+    const startDate = formatVnDateTime(candidate?.offer_start_date) || 'Theo thỏa thuận cùng Phòng HCNS';
+    const salary = formatOfferSalaryText(candidate?.offer_salary || candidate?.expected_salary);
+    const probation = candidate?.offer_probation || 'Tối đa 60 ngày (Điều 25 BLLĐ 2019 — chỉ thử việc 01 lần)';
+    const probationSalary = candidate?.offer_probation_salary || 'Ít nhất 85% mức lương chính thức (Điều 26 BLLĐ 2019)';
+    const deadline = formatVnDateTime(candidate?.offer_deadline) || 'Trong vòng 03 ngày làm việc kể từ ngày nhận thư';
+    const workLocation = candidate?.interview_location || 'Văn phòng NetViet Media — TP. Hồ Chí Minh';
+
+    const brandOrange = rgb(0.933, 0.302, 0.176);
+    const textDark = rgb(0.06, 0.09, 0.16);
+    const textBody = rgb(0.15, 0.20, 0.28);
+    const textMuted = rgb(0.39, 0.45, 0.54);
+    const white = rgb(1, 1, 1);
+    const borderLight = rgb(0.86, 0.89, 0.93);
+
+    // Header banner
+    page.drawRectangle({ x: 40, y: 762, width: 515, height: 54, color: brandOrange });
+    page.drawText(String(companyName || 'NETVIET MARKETING PRO').toUpperCase(), {
+      x: 56, y: 793, size: 15, font: fontBold, color: white,
+    });
+    page.drawText(`Hệ thống Tuyển dụng & Quản trị Nhân sự  |  Mã hồ sơ: ${appCode}`, {
+      x: 56, y: 774, size: 8.8, font: fontRegular, color: white,
+    });
+    const dateLabel = `TP. HCM, ${dateStr}`;
+    const dateWidth = fontRegular.widthOfTextAtSize(dateLabel, 8.8);
+    page.drawText(dateLabel, {
+      x: Math.max(380, 540 - dateWidth), y: 774, size: 8.8, font: fontRegular, color: white,
+    });
+
+    // Title centered
+    let y = 735;
+    const titleText = 'THƯ MỜI NHẬN VIỆC';
+    const titleW = fontBold.widthOfTextAtSize(titleText, 16.5);
+    page.drawText(titleText, { x: (595 - titleW) / 2, y, size: 16.5, font: fontBold, color: textDark });
+    y -= 16;
+    const subText = '(JOB OFFER LETTER — Căn cứ Bộ luật Lao động 45/2019/QH14)';
+    const subW = fontRegular.widthOfTextAtSize(subText, 9);
+    page.drawText(subText, { x: (595 - subW) / 2, y, size: 9, font: fontRegular, color: textMuted });
+
+    y -= 12;
+    page.drawLine({ start: { x: 40, y }, end: { x: 555, y }, thickness: 1, color: borderLight });
+
+    const drawText = (text, { bold = false, size = 9.5, x = 44, gap = 13.5, color = textBody, maxWidth = 505 } = {}) => {
+      const f = bold ? fontBold : fontRegular;
+      for (const line of wrapUnicodeByWidth(text, f, size, maxWidth)) {
+        y -= gap;
+        page.drawText(line, { x, y, size, font: f, color });
+      }
+    };
+
+    const drawSection = (title) => {
+      y -= 18;
+      page.drawRectangle({ x: 44, y: y - 2, width: 3.5, height: 12.5, color: brandOrange });
+      page.drawText(title, { x: 54, y, size: 10.5, font: fontBold, color: textDark });
+      y -= 3;
+    };
+
+    const drawKV = (label, value) => {
+      y -= 14;
+      page.drawText(`${label}:`, { x: 54, y, size: 9, font: fontBold, color: textMuted });
+      const lines = wrapUnicodeByWidth(value, fontRegular, 9, 342);
+      lines.forEach((ln, idx) => {
+        if (idx > 0) y -= 12.5;
+        page.drawText(ln, { x: 205, y, size: 9, font: fontRegular, color: textDark });
+      });
+    };
+
+    y -= 6;
+    drawText(`Kính gửi Anh/Chị: ${candidate?.name || 'Ứng viên'}`, { bold: true, size: 10.5, color: textDark });
+    drawText(`Email: ${candidate?.email || '—'}   |   Điện thoại: ${candidate?.phone || '—'}`, { size: 9, color: textMuted, gap: 13 });
+    y -= 3;
+    drawText(
+      `Thay mặt Ban Giám đốc và Phòng HCNS ${companyName || 'NetViet Marketing Pro'}, chúng tôi xin chúc mừng Anh/Chị đã xuất sắc vượt qua các vòng phỏng vấn và trân trọng mời Anh/Chị gia nhập đội ngũ với các điều kiện dự kiến sau:`,
+      { size: 9.2, gap: 13 }
+    );
+
+    drawSection('1. THÔNG TIN CÔNG VIỆC');
+    drawKV('Vị trí / Chức danh', candidate?.position || '—');
+    drawKV('Phòng ban trực thuộc', candidate?.department || '—');
+    drawKV('Địa điểm làm việc', workLocation);
+
+    drawSection('2. THỜI GIAN LÀM VIỆC & NGÀY NHẬN VIỆC');
+    drawKV('Ngày dự kiến nhận việc', startDate);
+    drawKV('Giờ làm việc tiêu chuẩn', 'Thứ 2 – Thứ 6 (08:30 – 12:00, 13:30 – 17:30; <= 48 giờ/tuần — Điều 105 BLLĐ 2019)');
+
+    drawSection('3. CHẾ ĐỘ THỬ VIỆC, LƯƠNG THƯỞNG & BẢO HIỂM (ĐIỀU 24–27 BLLĐ 2019)');
+    drawKV('Mức lương chính thức', salary);
+    drawKV('Thời gian thử việc (Đ.25)', probation);
+    drawKV('Lương thử việc (Đ.26)', probationSalary);
+    drawKV('Kết thúc thử việc (Đ.27)', 'Thông báo kết quả trước khi hết hạn; mỗi bên có quyền hủy bỏ thỏa thuận thử việc không cần báo trước và không phải bồi thường.');
+    drawKV('BHXH & Phúc lợi', 'Ký HĐLĐ chính thức & tham gia đầy đủ BHXH, BHYT, BHTN sau thử việc; thưởng KPI, lương tháng 13, 12 ngày phép năm.');
+
+    drawSection('4. HỒ SƠ CẦN CHUẨN BỊ VÀO NGÀY NHẬN VIỆC');
+    drawText('• Căn cước công dân (bản sao công chứng) & Số tài khoản ngân hàng nhận lương.', { x: 54, size: 9, gap: 12.5, maxWidth: 492 });
+    drawText('• Sơ yếu lý lịch có xác nhận địa phương (trong 06 tháng) & Giấy khám sức khỏe.', { x: 54, size: 9, gap: 12.5, maxWidth: 492 });
+    drawText('• Bằng cấp / chứng chỉ liên quan (bản sao) & 02 ảnh thẻ 3x4.', { x: 54, size: 9, gap: 12.5, maxWidth: 492 });
+
+    drawSection('5. THỜI HẠN XÁC NHẬN & GIÁ TRỊ PHÁP LÝ');
+    drawText(`Vui lòng phản hồi xác nhận trước: ${deadline}. Liên hệ: ${senderName || 'Phòng HCNS'}${replyToEmail ? ` (${replyToEmail})` : ''}.`, { x: 54, size: 9, gap: 12.5, maxWidth: 492 });
+    drawText('Lưu ý pháp lý: Thư mời nhận việc này là thỏa thuận tiền hợp đồng, chưa thay thế Hợp đồng thử việc / Hợp đồng lao động (ký chính thức vào ngày nhận việc theo Điều 14 & 24 BLLĐ 2019). Thông tin lương cần được bảo mật tuyệt đối.', { x: 54, size: 8.4, gap: 11.5, color: textMuted, maxWidth: 492 });
+
+    // Signature block
+    const sigY = Math.max(88, y - 34);
+    page.drawLine({ start: { x: 44, y: sigY + 18 }, end: { x: 551, y: sigY + 18 }, thickness: 0.8, color: borderLight });
+
+    page.drawText('ĐẠI DIỆN DOANH NGHIỆP', { x: 82, y: sigY, size: 9.5, font: fontBold, color: textDark });
+    page.drawText('(Ký, ghi rõ họ tên & đóng dấu)', { x: 84, y: sigY - 12, size: 8.2, font: fontRegular, color: textMuted });
+    page.drawText(String(senderName || 'Phòng HCNS — NetViet'), { x: 74, y: sigY - 50, size: 9, font: fontBold, color: textDark });
+
+    page.drawText('XÁC NHẬN CỦA ỨNG VIÊN', { x: 368, y: sigY, size: 9.5, font: fontBold, color: textDark });
+    page.drawText('(Ký và ghi rõ họ tên)', { x: 386, y: sigY - 12, size: 8.2, font: fontRegular, color: textMuted });
+    page.drawText(String(candidate?.name || 'Ứng viên'), { x: 374, y: sigY - 50, size: 9, font: fontBold, color: textDark });
+
+    return await pdfDoc.save();
+  } catch (err) {
+    console.warn('Vietnamese PDF font fallback to ASCII PDF:', err?.message || err);
+    return buildOfferLetterPdfBytes({ candidate, companyName, senderName, replyToEmail });
+  }
 }

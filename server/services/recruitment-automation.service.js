@@ -2,7 +2,7 @@
 //  Recruitment Automation & Gmail/n8n Dispatcher Service
 // ════════════════════════════════════════════════════════════════════════════
 import { recordAuditEvent } from './audit-log.service.js';
-import { buildOfferLetterPdfBytes, bytesToBase64, formatVnDateTime, formatOfferSalaryText } from '../lib/offer-pdf.js';
+import { buildOfferLetterPdfBytes, buildOfferLetterPdfBytesAsync, bytesToBase64, formatVnDateTime, formatOfferSalaryText } from '../lib/offer-pdf.js';
 import { chatCompletion } from './ai-gateway.service.js';
 
 const STAGE_LABELS = {
@@ -125,6 +125,10 @@ export async function ensureRecruitmentSchema(env) {
     "ALTER TABLE candidates ADD COLUMN ai_score_status TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN ai_score_error TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN ai_scored_at TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN cv_storage_key TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN cv_original_filename TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN cv_content_type TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN cv_byte_size INTEGER DEFAULT 0",
   ];
   for (const sql of alterCols) {
     try { await env.DB.prepare(sql).run(); } catch (_) {}
@@ -136,6 +140,15 @@ export async function ensureRecruitmentSchema(env) {
   try {
     await env.DB.prepare("ALTER TABLE recruitment_automation_settings ADD COLUMN gemini_api_key TEXT DEFAULT ''").run();
   } catch (_) {}
+
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS candidate_cv_files (
+    candidate_id INTEGER PRIMARY KEY,
+    filename TEXT NOT NULL,
+    content_type TEXT NOT NULL DEFAULT 'application/pdf',
+    byte_size INTEGER NOT NULL DEFAULT 0,
+    base64_data TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  )`).run();
 
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS job_openings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -522,6 +535,16 @@ export function buildOfferLetterAttachment({ candidate, companyName, senderName,
   };
 }
 
+export async function buildOfferLetterAttachmentAsync({ candidate, companyName, senderName, replyToEmail, fetchImpl = fetch }) {
+  const appCode = candidate?.application_code || generateApplicationCode(candidate?.id || 0);
+  const pdfBytes = await buildOfferLetterPdfBytesAsync({ candidate, companyName, senderName, replyToEmail, fetchImpl });
+  return {
+    filename: `Thu-Moi-Nhan-Viec-${appCode}.pdf`,
+    mimeType: 'application/pdf',
+    content_base64: bytesToBase64(pdfBytes),
+  };
+}
+
 export function buildHtmlEmail({ subject, textBody, companyName, applicationCode }) {
   const paragraphs = String(textBody || '')
     .split(/\n{2,}/)
@@ -725,7 +748,7 @@ export async function dispatchRecruitmentEvent(env, {
   const textBody = renderEmailTemplate(bodyTpl, vars).replace(/\*\*/g, '');
   const htmlBody = buildHtmlEmail({ subject, textBody: renderEmailTemplate(bodyTpl, vars), companyName, applicationCode: appCode });
   const attachments = eventType === 'candidate.offer'
-    ? [buildOfferLetterAttachment({ candidate: { ...candidate, application_code: appCode }, companyName, senderName: vars.sender_name, replyToEmail: settings.reply_to_email || '' })]
+    ? [await buildOfferLetterAttachmentAsync({ candidate: { ...candidate, application_code: appCode }, companyName, senderName: vars.sender_name, replyToEmail: settings.reply_to_email || '', fetchImpl })]
     : [];
 
   // Check if auto-send is disabled

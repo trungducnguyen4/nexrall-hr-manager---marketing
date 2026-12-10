@@ -209,19 +209,40 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
       .bind(applicationCode, budgetEval.overBudget, candidateId)
       .run();
 
-    // Upload CV file to R2 if available
-    if (cvFile && env.HR_DOCUMENTS) {
+    // Upload CV file to R2 if available, otherwise persist directly in D1 (candidate_cv_files)
+    let savedCvKey = '';
+    let savedCvName = '';
+    if (cvFile) {
       try {
         const bytes = await cvFile.arrayBuffer();
-        const storageKey = `candidates/${candidateId}/cv-${crypto.randomUUID()}`;
-        await env.HR_DOCUMENTS.put(storageKey, bytes, {
-          httpMetadata: { contentType: cvFile.type || 'application/pdf', cacheControl: 'private, no-store' },
-          customMetadata: { candidate_id: String(candidateId), source: 'public-apply' },
-        });
+        const u8 = new Uint8Array(bytes);
+        const fName = String(cvFile.name || 'CV.pdf').trim();
+        const cType = cvFile.type || 'application/pdf';
+        if (env.HR_DOCUMENTS) {
+          savedCvKey = `candidates/${candidateId}/cv-${crypto.randomUUID()}`;
+          await env.HR_DOCUMENTS.put(savedCvKey, bytes, {
+            httpMetadata: { contentType: cType, cacheControl: 'private, no-store' },
+            customMetadata: { candidate_id: String(candidateId), source: 'public-apply' },
+          });
+        } else {
+          let bin = '';
+          const CHUNK = 0x8000;
+          for (let i = 0; i < u8.length; i += CHUNK) {
+            bin += String.fromCharCode(...u8.subarray(i, i + CHUNK));
+          }
+          savedCvKey = `d1:candidate_cv:${candidateId}`;
+          await env.DB.prepare(`
+            INSERT OR REPLACE INTO candidate_cv_files (candidate_id, filename, content_type, byte_size, base64_data, created_at)
+            VALUES (?, ?, ?, ?, ?, datetime('now','localtime'))
+          `).bind(candidateId, fName, cType, u8.byteLength, btoa(bin)).run();
+        }
+        savedCvName = fName;
         await env.DB.prepare(
           'UPDATE candidates SET cv_storage_key=?, cv_original_filename=?, cv_content_type=?, cv_byte_size=? WHERE id=?'
-        ).bind(storageKey, cvFile.name || 'CV.pdf', cvFile.type || 'application/pdf', cvFile.size, candidateId).run();
-      } catch (_) {}
+        ).bind(savedCvKey, fName, cType, u8.byteLength, candidateId).run();
+      } catch (cvErr) {
+        console.warn('Public apply CV persist error:', cvErr?.message || cvErr);
+      }
     }
 
     const candidateObj = {
@@ -235,6 +256,8 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
       stage: 'received',
       source: String(b.source || 'Trang tuyển dụng NetViet').trim(),
       cv_url: cvUrl,
+      cv_storage_key: savedCvKey,
+      cv_original_filename: savedCvName,
       expected_salary: expectedSalary,
       experience_years: experienceYears,
       notes,
@@ -944,17 +967,30 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
     if (!fullAccess && !sameDepartment(candidate.department, me.department)) {
       return json({ error: 'Không có quyền xem CV ứng viên phòng ban khác' }, 403);
     }
-    if (!env.HR_DOCUMENTS) return json({ error: 'Lưu trữ tệp R2 chưa được cấu hình. Hãy dùng Link CV.' }, 503);
     if (request.method === 'GET') {
       if (!candidate.cv_storage_key) return json({ error: 'Ứng viên chưa có tệp CV' }, 404);
-      const object = await env.HR_DOCUMENTS.get(candidate.cv_storage_key);
-      if (!object) return json({ error: 'Không tìm thấy tệp CV' }, 404);
       const headers = new Headers();
-      headers.set('Content-Type', candidate.cv_content_type || 'application/octet-stream');
+      headers.set('Content-Type', candidate.cv_content_type || 'application/pdf');
       headers.set(
         'Content-Disposition',
-        `${url.searchParams.get('disposition') === 'attachment' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(candidate.cv_original_filename || 'CV-ung-vien')}`
+        `${url.searchParams.get('disposition') === 'attachment' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(candidate.cv_original_filename || 'CV-ung-vien.pdf')}`
       );
+      headers.set('Cache-Control', 'private, no-store');
+
+      if (String(candidate.cv_storage_key).startsWith('d1:candidate_cv:')) {
+        const row = await env.DB.prepare('SELECT filename, content_type, base64_data FROM candidate_cv_files WHERE candidate_id = ?')
+          .bind(candidateId).first().catch(() => null);
+        if (!row || !row.base64_data) return json({ error: 'Không tìm thấy tệp CV trong cơ sở dữ liệu' }, 404);
+        const bin = atob(row.base64_data);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        headers.set('Content-Type', row.content_type || candidate.cv_content_type || 'application/pdf');
+        return new Response(bytes, { headers });
+      }
+
+      if (!env.HR_DOCUMENTS) return json({ error: 'Lưu trữ tệp R2 chưa được cấu hình.' }, 503);
+      const object = await env.HR_DOCUMENTS.get(candidate.cv_storage_key);
+      if (!object) return json({ error: 'Không tìm thấy tệp CV' }, 404);
       return new Response(object.body, { headers });
     }
     if (request.method === 'POST') {
@@ -972,15 +1008,32 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
         return json({ error: 'CV không được vượt quá 10 MB' }, 400);
       }
       const bytes = await file.arrayBuffer();
-      const storageKey = `candidates/${candidateId}/cv-${crypto.randomUUID()}`;
-      await env.HR_DOCUMENTS.put(storageKey, bytes, {
-        httpMetadata: { contentType, cacheControl: 'private, no-store' },
-        customMetadata: { candidate_id: String(candidateId), uploaded_by: String(me.id) },
-      });
-      if (candidate.cv_storage_key) await env.HR_DOCUMENTS.delete(candidate.cv_storage_key);
+      const u8 = new Uint8Array(bytes);
+      let storageKey = '';
+      if (env.HR_DOCUMENTS) {
+        storageKey = `candidates/${candidateId}/cv-${crypto.randomUUID()}`;
+        await env.HR_DOCUMENTS.put(storageKey, bytes, {
+          httpMetadata: { contentType, cacheControl: 'private, no-store' },
+          customMetadata: { candidate_id: String(candidateId), uploaded_by: String(me.id) },
+        });
+        if (candidate.cv_storage_key && !String(candidate.cv_storage_key).startsWith('d1:')) {
+          await env.HR_DOCUMENTS.delete(candidate.cv_storage_key).catch(() => {});
+        }
+      } else {
+        let bin = '';
+        const CHUNK = 0x8000;
+        for (let i = 0; i < u8.length; i += CHUNK) {
+          bin += String.fromCharCode(...u8.subarray(i, i + CHUNK));
+        }
+        storageKey = `d1:candidate_cv:${candidateId}`;
+        await env.DB.prepare(`
+          INSERT OR REPLACE INTO candidate_cv_files (candidate_id, filename, content_type, byte_size, base64_data, created_at)
+          VALUES (?, ?, ?, ?, ?, datetime('now','localtime'))
+        `).bind(candidateId, fileName, contentType, u8.byteLength, btoa(bin)).run();
+      }
       await env.DB.prepare('UPDATE candidates SET cv_storage_key=?,cv_original_filename=?,cv_content_type=?,cv_byte_size=? WHERE id=?')
-        .bind(storageKey, fileName, contentType, file.size, candidateId).run();
-      return json({ ok: true, original_filename: fileName, byte_size: file.size });
+        .bind(storageKey, fileName, contentType, u8.byteLength, candidateId).run();
+      return json({ ok: true, original_filename: fileName, byte_size: u8.byteLength });
     }
     return json({ error: 'Phương thức không được hỗ trợ' }, 405);
   }
