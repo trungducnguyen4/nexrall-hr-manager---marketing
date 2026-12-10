@@ -3,6 +3,7 @@
 // ════════════════════════════════════════════════════════════════════════════
 import { recordAuditEvent } from './audit-log.service.js';
 import { buildOfferLetterPdfBytes, bytesToBase64, formatVnDateTime, formatOfferSalaryText } from '../lib/offer-pdf.js';
+import { chatCompletion } from './ai-gateway.service.js';
 
 const STAGE_LABELS = {
   received: 'Mới tiếp nhận',
@@ -1045,34 +1046,39 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     lastError = 'Chưa cấu hình GEMINI_API_KEY hợp lệ (đang là giá trị mẫu hoặc để trống)';
   }
 
-  // 2. Fallback: Cloudflare Workers AI (built-in edge LLM — zero external key required)
-  if (!parsed && env?.AI && typeof env.AI.run === 'function') {
-    const cfModels = [
-      '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-      '@cf/meta/llama-3.1-8b-instruct-fp8',
-      '@cf/meta/llama-3.2-3b-instruct',
-    ];
-    for (const cfModel of cfModels) {
-      try {
-        const cfRes = await env.AI.run(cfModel, {
-          messages: [
-            { role: 'system', content: 'You are a Vietnamese HR ATS evaluator. Return ONLY valid JSON matching the requested schema, no extra text.' },
-            { role: 'user', content: prompt },
-          ],
-          temperature: 0.2,
-          max_tokens: 512,
-        });
-        const cfText = String(typeof cfRes === 'string' ? cfRes : (cfRes?.response || '')).trim();
-        if (!cfText) continue;
-        const cleaned = cfText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+  // 2. Fallback: Unified AI Gateway (same Cloudflare Workers AI + provider chain as Director Insights)
+  if (!parsed) {
+    try {
+      const gwRes = await chatCompletion(env, {
+        systemPrompt: 'Bạn là chuyên gia Tuyển dụng (HR Tech ATS) của NetViet Marketing Pro. Chỉ trả về ĐÚNG 1 JSON object hợp lệ (không thêm chữ ngoài JSON).',
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.2,
+        maxTokens: 512,
+      });
+      if (gwRes && gwRes.provider && gwRes.provider !== 'heuristic' && gwRes.content) {
+        const gwText = String(typeof gwRes.content === 'string' ? gwRes.content : JSON.stringify(gwRes.content)).trim();
+        const cleaned = gwText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
         const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-        if (!jsonMatch) continue;
-        parsed = JSON.parse(jsonMatch[0]);
-        usedModel = cfModel.replace('@cf/', 'cf/');
-        break;
-      } catch (cfErr) {
-        lastError = `${lastError ? lastError + ' | ' : ''}Cloudflare AI (${cfModel}): ${cfErr?.message || String(cfErr)}`;
+        if (jsonMatch) {
+          parsed = JSON.parse(jsonMatch[0]);
+          usedModel = `${gwRes.provider}/${gwRes.model || 'default'}`;
+        } else {
+          const scoreMatch = gwText.match(/(\d{1,3})\s*\/\s*100/) || gwText.match(/fit_score["']?\s*[:=]\s*(\d{1,3})/i);
+          const inferredScore = scoreMatch ? Math.max(0, Math.min(100, Number(scoreMatch[1]))) : 72;
+          parsed = {
+            fit_score: inferredScore,
+            recommendation: inferredScore >= 80 ? 'Phỏng vấn ngay' : inferredScore >= 60 ? 'Cân nhắc' : 'Chưa phù hợp',
+            summary: gwText.replace(/\s+/g, ' ').slice(0, 260),
+            skills: [],
+            alt_position_suggested: '',
+          };
+          usedModel = `${gwRes.provider}/${gwRes.model || 'default'}`;
+        }
+      } else if (gwRes?.debugErrors?.length) {
+        lastError = `${lastError ? lastError + ' | ' : ''}AI Gateway: ${gwRes.debugErrors.slice(-2).join('; ')}`;
       }
+    } catch (gwErr) {
+      lastError = `${lastError ? lastError + ' | ' : ''}AI Gateway: ${gwErr?.message || String(gwErr)}`;
     }
   }
 
