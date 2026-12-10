@@ -297,14 +297,16 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
                   <div style="font-size:12.5px;font-weight:700;color:#C2410C;">Lịch phỏng vấn (tự điền biến vào mẫu Email Mời PV)</div>
                   <div>
                     <label class="field-label">Ngày giờ phỏng vấn <span style="color:#DC2626;">*</span></label>
-                    <input id="nv-sch-at" class="input" value="${esc(cand.interview_at || '')}" placeholder="VD: 09:30 Thứ 5, 18/12/2026" style="width:100%;"/>
+                    <input id="nv-sch-at" type="datetime-local" class="input" value="${esc(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(cand.interview_at || '') ? cand.interview_at.slice(0, 16) : '')}" style="width:100%;"/>
+                    ${cand.interview_at && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(cand.interview_at) ? `<div style="font-size:11px;color:#64748B;margin-top:3px;">Lịch cũ: ${esc(cand.interview_at)}</div>` : ''}
                   </div>
                   <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
                     <div>
                       <label class="field-label">Hình thức</label>
                       <select id="nv-sch-mode" class="input" style="width:100%;">
-                        <option value="online" ${(cand.interview_mode || 'online') === 'online' ? 'selected' : ''}>Online (Google Meet)</option>
-                        <option value="offline" ${cand.interview_mode === 'offline' ? 'selected' : ''}>Offline (Văn phòng)</option>
+                        <option value="google_meet" ${(cand.interview_mode || 'google_meet') === 'google_meet' || cand.interview_mode === 'online' ? 'selected' : ''}>Online — Google Meet</option>
+                        <option value="zoom" ${cand.interview_mode === 'zoom' ? 'selected' : ''}>Online — Zoom</option>
+                        <option value="offline" ${cand.interview_mode === 'offline' ? 'selected' : ''}>Offline — Tại văn phòng</option>
                       </select>
                     </div>
                     <div>
@@ -316,13 +318,13 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
                     </div>
                   </div>
                   <div>
-                    <label class="field-label">Địa điểm / Link Google Meet</label>
+                    <label class="field-label">Địa điểm / Link Google Meet hoặc Zoom</label>
                     <input id="nv-sch-loc" class="input" value="${esc(cand.interview_location || '')}" placeholder="VD: Văn phòng HCM hoặc https://meet.google.com/..." style="width:100%;"/>
                   </div>
                 </div>
 
                 <div style="padding:12px;border-radius:10px;background:#F0FDF4;border:1px solid #BBF7D0;display:flex;flex-direction:column;gap:10px;">
-                  <div style="font-size:12.5px;font-weight:700;color:#166534;">Thông tin Offer (tự sinh file Thư mời nhận việc đính kèm)</div>
+                  <div style="font-size:12.5px;font-weight:700;color:#166534;">Thông tin Offer (tự sinh file PDF Thư mời nhận việc đính kèm)</div>
                   <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
                     <div>
                       <label class="field-label">Lương thử việc</label>
@@ -334,17 +336,18 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
                     </div>
                     <div>
                       <label class="field-label">Ngày nhận việc dự kiến</label>
-                      <input id="nv-off-start" class="input" value="${esc(cand.offer_start_date || '')}" placeholder="VD: 05/01/2027" style="width:100%;"/>
+                      <input id="nv-off-start" type="date" class="input" value="${esc(/^\d{4}-\d{2}-\d{2}$/.test(cand.offer_start_date || '') ? cand.offer_start_date : '')}" style="width:100%;"/>
                     </div>
                     <div>
                       <label class="field-label">Hạn xác nhận Offer</label>
-                      <input id="nv-off-deadline" class="input" value="${esc(cand.offer_deadline || '')}" placeholder="VD: 17h00 ngày 15/12/2026" style="width:100%;"/>
+                      <input id="nv-off-deadline" type="datetime-local" class="input" value="${esc(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(cand.offer_deadline || '') ? cand.offer_deadline.slice(0, 16) : '')}" style="width:100%;"/>
                     </div>
                   </div>
                 </div>
 
-                <div style="display:flex;justify-content:flex-end;">
-                  <button type="submit" class="btn-primary btn-sm">Lưu thông tin Lịch PV &amp; Offer</button>
+                <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding-bottom:56px;">
+                  <button type="submit" id="nv-btn-save-only" class="btn-secondary btn-sm" style="display:inline-flex;align-items:center;gap:5px;">${icon('save', 'xs')} <span>Cập nhật</span></button>
+                  <button type="button" id="nv-btn-save-and-email" class="btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:5px;" ${!cand.email ? 'disabled title="Ứng viên chưa có địa chỉ email"' : ''}>${icon('send', 'xs')} <span>Cập nhật &amp; Gửi Gmail</span></button>
                 </div>
               </form>
             ` : `
@@ -482,28 +485,54 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
       }
     });
 
-    // Save Interview & Offer
-    panel.querySelector('#nv-schedule-form')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
+    // Save Interview & Offer (supports "Cập nhật" and "Cập nhật & Gửi Gmail")
+    const submitScheduleOffer = async (andSendEmail) => {
+      const saveBtn = panel.querySelector('#nv-btn-save-only');
+      const sendBtn = panel.querySelector('#nv-btn-save-and-email');
+      if (saveBtn) saveBtn.disabled = true;
+      if (sendBtn) sendBtn.disabled = true;
       try {
+        const interviewVal = panel.querySelector('#nv-sch-at').value.trim() || cand.interview_at || '';
+        const offStartVal = panel.querySelector('#nv-off-start').value.trim() || cand.offer_start_date || '';
+        const offDeadlineVal = panel.querySelector('#nv-off-deadline').value.trim() || cand.offer_deadline || '';
         const r = await api.updateCandidate(cand.id, {
-          interview_at: panel.querySelector('#nv-sch-at').value.trim(),
+          interview_at: interviewVal,
           interview_mode: panel.querySelector('#nv-sch-mode').value,
           interviewer_ids: panel.querySelector('#nv-sch-interviewer').value,
           interview_location: panel.querySelector('#nv-sch-loc').value.trim(),
           offer_probation_salary: panel.querySelector('#nv-off-prob-sal').value.trim(),
           offer_salary: panel.querySelector('#nv-off-sal').value.trim(),
-          offer_start_date: panel.querySelector('#nv-off-start').value.trim(),
-          offer_deadline: panel.querySelector('#nv-off-deadline').value.trim(),
+          offer_start_date: offStartVal,
+          offer_deadline: offDeadlineVal,
           send_stage_email: false,
         });
         cand = r.candidate || cand;
-        toast('Đã lưu Lịch phỏng vấn & Thông tin Offer!', 'success');
+        if (andSendEmail) {
+          const mailRes = await api.resendCandidateEmail(cand.id);
+          toast(
+            mailRes.ok ? 'Đã cập nhật & gửi Gmail cho ứng viên thành công!' : (mailRes.error || 'Đã cập nhật nhưng chưa gửi được Gmail'),
+            mailRes.ok ? 'success' : 'warning'
+          );
+          const fresh = await api.getCandidateDetail(cand.id).catch(() => null);
+          if (fresh?.email_logs) emailLogs = fresh.email_logs;
+        } else {
+          toast('Đã cập nhật Lịch phỏng vấn & Thông tin Offer!', 'success');
+        }
         renderDrawer();
         onUpdated?.();
       } catch (err) {
         toast(err.message || 'Lỗi lưu thông tin lịch', 'error');
+        if (saveBtn) saveBtn.disabled = false;
+        if (sendBtn && cand.email) sendBtn.disabled = false;
       }
+    };
+
+    panel.querySelector('#nv-schedule-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      submitScheduleOffer(false);
+    });
+    panel.querySelector('#nv-btn-save-and-email')?.addEventListener('click', () => {
+      submitScheduleOffer(true);
     });
 
     // Resend email inside drawer

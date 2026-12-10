@@ -977,14 +977,14 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
         <textarea id="cf-notes" class="input" rows="3" placeholder="Nhập nhận xét phỏng vấn hoặc ghi chú nội bộ..." style="width:100%;">${esc(cand.notes || '')}</textarea>
       </div>
 
-      <label id="cf-send-email-wrap" style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
-        <input id="cf-send-email" type="checkbox" checked/>
-        <span id="cf-send-email-text">Tự động gửi Gmail thông báo khi chuyển trạng thái</span>
-      </label>
+      <div id="cf-send-email-wrap" style="font-size:12px;color:#64748B;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:8px 10px;">
+        <span id="cf-send-email-text">Chọn <strong>Cập nhật</strong> để chỉ lưu dữ liệu, hoặc <strong>Cập nhật &amp; Gửi Gmail</strong> để gửi email thông báo ngay cho ứng viên.</span>
+      </div>
 
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;flex-wrap:wrap;">
         <button type="button" class="btn-secondary btn-sm" id="cf-cancel">Hủy</button>
-        <button type="submit" class="btn-primary btn-sm">Lưu thay đổi</button>
+        <button type="button" class="btn-secondary btn-sm" id="cf-btn-update-only" style="display:inline-flex;align-items:center;gap:5px;">${icon('save', 'xs')} <span>Cập nhật</span></button>
+        <button type="button" class="btn-primary btn-sm" id="cf-btn-update-send" style="display:inline-flex;align-items:center;gap:5px;">${icon('send', 'xs')} <span>Cập nhật &amp; Gửi Gmail</span></button>
       </div>
     </form>
   `);
@@ -1067,19 +1067,19 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
     if (interviewInput) interviewInput.required = isInterview;
 
     const sendsEmail = isInterview || isOffer || isRejected;
-    if (sendEmailWrap) sendEmailWrap.style.display = sendsEmail ? 'flex' : 'none';
+    const btnSend = document.getElementById('cf-btn-update-send');
+    if (sendEmailWrap) sendEmailWrap.style.display = sendsEmail ? 'block' : 'none';
+    if (btnSend) btnSend.style.display = sendsEmail ? 'inline-flex' : 'none';
     if (sendEmailText) {
-      if (isInterview) sendEmailText.textContent = 'Tự động gửi Gmail Thư mời phỏng vấn cho ứng viên';
-      else if (isOffer) sendEmailText.textContent = 'Tự động gửi Gmail + Đính kèm file Thư mời nhận việc (Offer Letter)';
-      else if (isRejected) sendEmailText.textContent = 'Tự động gửi Gmail Thư cảm ơn (từ chối lịch sự)';
+      if (isInterview) sendEmailText.textContent = 'Bấm "Cập nhật & Gửi Gmail" để gửi Thư mời phỏng vấn ngay, hoặc "Cập nhật" để chỉ lưu.';
+      else if (isOffer) sendEmailText.textContent = 'Bấm "Cập nhật & Gửi Gmail" để gửi kèm file PDF Thư mời nhận việc, hoặc "Cập nhật" để chỉ lưu.';
+      else if (isRejected) sendEmailText.textContent = 'Bấm "Cập nhật & Gửi Gmail" để gửi Thư cảm ơn lịch sự, hoặc "Cập nhật" để chỉ lưu.';
     }
   }
   stageEl?.addEventListener('change', syncStageFields);
   syncStageFields();
 
-  document.getElementById('cf-cancel')?.addEventListener('click', closeModal);
-  document.getElementById('cand-modal-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
+  const submitCandidateModal = async (sendEmail) => {
     const stageVal = document.getElementById('cf-stage').value;
     const interviewVal = document.getElementById('cf-interview').value.trim();
     if ((stageVal === 'interview1' || stageVal === 'interview2') && !interviewVal) {
@@ -1087,6 +1087,10 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
       document.getElementById('cf-interview')?.focus();
       return;
     }
+    const btnOnly = document.getElementById('cf-btn-update-only');
+    const btnSend = document.getElementById('cf-btn-update-send');
+    if (btnOnly) btnOnly.disabled = true;
+    if (btnSend) btnSend.disabled = true;
     const payload = {
       name: document.getElementById('cf-name').value.trim(),
       position: document.getElementById('cf-pos').value.trim(),
@@ -1104,16 +1108,31 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
       source: document.getElementById('cf-source').value,
       cv_url: document.getElementById('cf-cv').value.trim(),
       notes: document.getElementById('cf-notes').value.trim(),
-      send_stage_email: document.getElementById('cf-send-email').checked,
+      send_stage_email: Boolean(sendEmail),
     };
     try {
       const r = await api.updateCandidate(cand.id, payload);
-      toast(r.email_result?.ok ? 'Đã cập nhật hồ sơ & gửi Gmail tự động!' : 'Đã cập nhật hồ sơ ứng viên', 'success');
+      toast(
+        sendEmail
+          ? (r.email_result?.ok ? 'Đã cập nhật hồ sơ & gửi Gmail thành công!' : (r.email_result?.error || 'Đã cập nhật (chưa gửi được Gmail)'))
+          : 'Đã cập nhật hồ sơ ứng viên!',
+        sendEmail && !r.email_result?.ok ? 'warning' : 'success'
+      );
       closeModal();
       onSaved?.();
     } catch (err) {
       toast(err.message || 'Lỗi lưu hồ sơ', 'error');
+      if (btnOnly) btnOnly.disabled = false;
+      if (btnSend) btnSend.disabled = false;
     }
+  };
+
+  document.getElementById('cf-cancel')?.addEventListener('click', closeModal);
+  document.getElementById('cf-btn-update-only')?.addEventListener('click', () => submitCandidateModal(false));
+  document.getElementById('cf-btn-update-send')?.addEventListener('click', () => submitCandidateModal(true));
+  document.getElementById('cand-modal-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitCandidateModal(false);
   });
 }
 
