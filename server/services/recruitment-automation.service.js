@@ -121,6 +121,9 @@ export async function ensureRecruitmentSchema(env) {
     "ALTER TABLE candidates ADD COLUMN interview_mode TEXT DEFAULT 'online'",
     "ALTER TABLE candidates ADD COLUMN interviewer_ids TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN calendar_event_id TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN ai_score_status TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN ai_score_error TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN ai_scored_at TEXT DEFAULT ''",
   ];
   for (const sql of alterCols) {
     try { await env.DB.prepare(sql).run(); } catch (_) {}
@@ -128,6 +131,9 @@ export async function ensureRecruitmentSchema(env) {
 
   try {
     await env.DB.prepare("ALTER TABLE recruitment_automation_settings ADD COLUMN inbound_api_key TEXT DEFAULT ''").run();
+  } catch (_) {}
+  try {
+    await env.DB.prepare("ALTER TABLE recruitment_automation_settings ADD COLUMN gemini_api_key TEXT DEFAULT ''").run();
   } catch (_) {}
 
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS job_openings (
@@ -912,5 +918,152 @@ export async function dispatchRecruitmentEvent(env, {
     subject,
     response_preview: responsePreview,
     error: errorMessage,
+  };
+}
+
+/**
+ * Scores a candidate against the target job opening using Google Gemini API.
+ * Always persists either the AI evaluation or the exact diagnostic error into D1
+ * so the UI never stays stuck on "Chờ Gemini chấm" without telling HR what to fix.
+ */
+export async function scoreCandidateWithGemini(env, candidate, jobOpening = null, fetchImpl = fetch) {
+  await ensureRecruitmentSchema(env);
+  if (!candidate || !candidate.id) {
+    return { ok: false, ai_score_status: 'error', ai_score_error: 'Không tìm thấy hồ sơ ứng viên', error: 'Không tìm thấy hồ sơ ứng viên' };
+  }
+
+  const settings = await getAutomationSettings(env);
+  const apiKey = String(settings.gemini_api_key || env?.GEMINI_API_KEY || env?.GOOGLE_API_KEY || '').trim();
+  const persistError = async (msg) => {
+    const cleanMsg = String(msg || 'Lỗi không xác định khi gọi Gemini AI').slice(0, 400);
+    try {
+      await env.DB.prepare(
+        "UPDATE candidates SET ai_score_status = 'error', ai_score_error = ?, ai_scored_at = datetime('now','localtime') WHERE id = ?"
+      ).bind(cleanMsg, candidate.id).run();
+    } catch (_) {}
+    return { ok: false, ai_score_status: 'error', ai_score_error: cleanMsg, error: cleanMsg };
+  };
+
+  if (!apiKey) {
+    return persistError('Chưa cấu hình GEMINI_API_KEY trên Worker (vui lòng nhập khóa Gemini API ở tab Tự động hóa Gmail & n8n)');
+  }
+
+  let job = jobOpening;
+  if (!job && candidate.job_opening_id) {
+    job = await env.DB.prepare('SELECT * FROM job_openings WHERE id = ?').bind(candidate.job_opening_id).first().catch(() => null);
+  }
+  if (!job && candidate.position) {
+    job = await env.DB.prepare('SELECT * FROM job_openings WHERE lower(title) = lower(?) LIMIT 1').bind(candidate.position).first().catch(() => null);
+  }
+
+  const { results: openJobs = [] } = await env.DB.prepare(
+    "SELECT title, department, salary_range FROM job_openings WHERE status = 'open' ORDER BY id DESC LIMIT 12"
+  ).all().catch(() => ({ results: [] }));
+
+  const prompt = [
+    'Bạn là chuyên gia Tuyển dụng (HR Tech ATS) của NetViet Marketing Pro.',
+    'Hãy chấm điểm độ phù hợp (0-100) của ứng viên dưới đây với vị trí ứng tuyển và trả về ĐÚNG 1 JSON object hợp lệ (không bọc markdown):',
+    '{"fit_score": 0-100, "recommendation": "Phỏng vấn ngay" | "Cân nhắc" | "Chưa phù hợp", "summary": "Tóm tắt ngắn gọn 2 câu tiếng Việt về điểm mạnh và điểm cần làm rõ", "skills": ["kỹ năng 1", "kỹ năng 2"], "alt_position_suggested": "Tên vị trí khác phù hợp hơn nếu điểm < 70, nếu không để rỗng"}',
+    '',
+    '--- HỒ SƠ ỨNG VIÊN ---',
+    `Họ tên: ${candidate.name || ''}`,
+    `Vị trí ứng tuyển: ${candidate.position || ''}`,
+    `Phòng ban: ${candidate.department || ''}`,
+    `Kinh nghiệm: ${candidate.experience_years || 'Chưa khai báo'}`,
+    `Mức lương kỳ vọng: ${candidate.expected_salary || 'Thỏa thuận'}`,
+    `Tệp CV / Link CV: ${candidate.cv_original_filename || candidate.cv_url || 'Chưa đính kèm CV'}`,
+    `Ghi chú / Giới thiệu: ${candidate.notes || 'Không có'}`,
+    '',
+    '--- MÔ TẢ VỊ TRÍ ĐANG TUYỂN ---',
+    `Vị trí: ${job?.title || candidate.position || 'Chưa rõ'}`,
+    `Ngân sách lương: ${job?.salary_range || 'Thỏa thuận'}`,
+    `Mô tả: ${String(job?.description || '').slice(0, 800)}`,
+    `Yêu cầu: ${String(job?.requirements || '').slice(0, 800)}`,
+    openJobs.length ? `Các vị trí khác đang mở: ${openJobs.map(j => `${j.title} (${j.salary_range})`).join('; ')}` : '',
+  ].filter(Boolean).join('\n');
+
+  const candidateModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest'];
+  let lastError = '';
+  let parsed = null;
+  let usedModel = '';
+
+  for (const model of candidateModels) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.2,
+            maxOutputTokens: 512,
+            responseMimeType: 'application/json',
+          },
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      const rawText = await res.text();
+      if (!res.ok) {
+        let apiMsg = rawText.slice(0, 220);
+        try {
+          const errJson = JSON.parse(rawText);
+          apiMsg = errJson?.error?.message || apiMsg;
+        } catch (_) {}
+        lastError = `Gemini HTTP ${res.status} (${model}): ${apiMsg}`;
+        // If API key is invalid or quota exhausted, stop retrying other models with the same bad key
+        if (res.status === 400 || res.status === 401 || res.status === 403) break;
+        continue;
+      }
+
+      const data = JSON.parse(rawText);
+      const textOut = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim() || '';
+      if (!textOut) {
+        lastError = `Gemini (${model}) trả về nội dung rỗng`;
+        continue;
+      }
+      const cleaned = textOut.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+      const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+      parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
+      usedModel = model;
+      break;
+    } catch (err) {
+      lastError = `Lỗi gọi Gemini (${model}): ${err?.name === 'TimeoutError' ? 'Quá thời gian chờ 15 giây' : (err?.message || String(err))}`;
+    }
+  }
+
+  if (!parsed) {
+    return persistError(lastError || 'Không thể kết nối Gemini AI để chấm hồ sơ');
+  }
+
+  const fitScore = Math.max(0, Math.min(100, Math.round(Number(parsed.fit_score ?? parsed.score ?? 0))));
+  const recommendation = String(parsed.recommendation || (fitScore >= 80 ? 'Phỏng vấn ngay' : fitScore >= 60 ? 'Cân nhắc' : 'Chưa phù hợp')).trim().slice(0, 80);
+  const summary = String(parsed.summary || '').trim().slice(0, 800);
+  const skillsStr = Array.isArray(parsed.skills)
+    ? parsed.skills.map(s => String(s || '').trim()).filter(Boolean).slice(0, 12).join(', ')
+    : String(parsed.skills || '').trim().slice(0, 300);
+  const altPos = String(parsed.alt_position_suggested || '').trim().slice(0, 160);
+  const budgetEval = evaluateSalaryBudget(candidate.expected_salary || '', job?.salary_range || '', candidate.department || '');
+
+  await env.DB.prepare(`
+    UPDATE candidates
+    SET ai_fit_score = ?, ai_recommendation = ?, ai_summary = ?, ai_skills = ?,
+        alt_position_suggested = ?, salary_over_budget = ?,
+        ai_score_status = 'scored', ai_score_error = '', ai_scored_at = datetime('now','localtime')
+    WHERE id = ?
+  `).bind(fitScore, recommendation, summary, skillsStr, altPos, budgetEval.overBudget, candidate.id).run();
+
+  return {
+    ok: true,
+    ai_score_status: 'scored',
+    ai_score_error: '',
+    ai_fit_score: fitScore,
+    ai_recommendation: recommendation,
+    ai_summary: summary,
+    ai_skills: skillsStr,
+    alt_position_suggested: altPos,
+    salary_over_budget: budgetEval.overBudget,
+    model: usedModel,
   };
 }
