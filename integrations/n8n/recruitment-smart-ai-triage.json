@@ -1,0 +1,344 @@
+{
+  "name": "NetViet HR — Smart AI ATS Triage (IF/ELSE Đa tầng + SLA)",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": { "item": [{ "mode": "everyMinute" }] },
+        "simple": false,
+        "filters": { "q": "has:attachment (CV OR ứng tuyển OR apply OR resume) -from:me" },
+        "options": { "downloadAttachments": true }
+      },
+      "id": "triage-1-gmail",
+      "name": "1. Gmail Trigger (CV mới)",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [160, 420]
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "attachment_0",
+        "options": {}
+      },
+      "id": "triage-2-pdf",
+      "name": "2. Đọc nội dung PDF CV",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [380, 420],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const trigger = $('1. Gmail Trigger (CV mới)').first().json;\nconst pdfText = $input.first().json.text || '';\nconst fromRaw = trigger.from?.text || trigger.from?.value?.[0]?.address || trigger.From || '';\nconst emailMatch = fromRaw.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}/);\nconst senderEmail = emailMatch ? emailMatch[0].toLowerCase() : '';\nconst senderName = fromRaw.replace(/<.*>/, '').replace(/\"/g, '').trim() || 'Ứng viên qua Gmail';\nconst subject = trigger.subject || trigger.Subject || 'Ứng tuyển qua Gmail';\nconst emailBody = trigger.text || trigger.snippet || '';\nconst messageId = trigger.id || trigger.messageId || '';\n\nconst prompt = `Bạn là Giám đốc Tuyển dụng AI của NetViet Marketing Pro. Hãy phân tích email & CV dưới đây và trả về DUY NHẤT 1 JSON hợp lệ (không markdown):\n{\n  \"is_spam\": false,\n  \"is_valid_cv\": true,\n  \"name\": \"Họ và tên\",\n  \"phone\": \"Số điện thoại\",\n  \"position\": \"Vị trí ứng tuyển\",\n  \"department\": \"Phòng Marketing | Phòng Sản xuất Nội dung | Phòng HCNS | Phòng Kinh doanh | Phòng IT | Phòng Kế toán\",\n  \"experience_years\": \"VD: 2 năm\",\n  \"expected_salary\": \"VD: 18 triệu\",\n  \"salary_over_budget\": false,\n  \"ai_fit_score\": 84,\n  \"ai_skills\": [\"Kỹ năng 1\", \"Kỹ năng 2\"],\n  \"ai_recommendation\": \"Fast-Track | Tiềm năng | Chuyển vị trí | Talent Pool\",\n  \"alt_position_suggested\": \"\",\n  \"ai_summary\": \"Tóm tắt 3 gạch đầu dòng ngắn gọn bằng tiếng Việt\"\n}\n\nNgân sách chuẩn: Marketing 15-25tr, Content 12-18tr, HCNS 11-16tr (nếu ứng viên đòi vượt >20% trần thì salary_over_budget=true).\n\n--- EMAIL ---\nTừ: ${senderName} <${senderEmail}>\nTiêu đề: ${subject}\nNội dung: ${emailBody.slice(0, 1500)}\n\n--- CV PDF ---\n${pdfText.slice(0, 7000)}`;\n\nreturn [{ json: { external_message_id: messageId, sender_email: senderEmail, sender_name: senderName, subject, prompt } }];"
+      },
+      "id": "triage-3-prompt",
+      "name": "3. Chuẩn bị Prompt AI Triage",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [600, 420]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=YOUR_GEMINI_API_KEY",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: $json.prompt }] }], generationConfig: { temperature: 0.1, responseMimeType: 'application/json' } }) }}",
+        "options": {}
+      },
+      "id": "triage-4-gemini",
+      "name": "4. Gemini AI Chấm điểm & Phân tích",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [820, 420]
+    },
+    {
+      "parameters": {
+        "jsCode": "const meta = $('3. Chuẩn bị Prompt AI Triage').first().json;\nconst raw = $input.first().json?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet p = {};\ntry { p = JSON.parse(raw.replace(/```json|```/g, '').trim()); } catch (_) {}\nconst score = typeof p.ai_fit_score === 'number' ? p.ai_fit_score : 60;\nreturn [{\n  json: {\n    external_message_id: meta.external_message_id,\n    is_spam: Boolean(p.is_spam),\n    is_valid_cv: p.is_valid_cv !== false,\n    name: p.name || meta.sender_name,\n    email: meta.sender_email,\n    phone: p.phone || '',\n    position: p.position || meta.subject,\n    department: p.department || 'Phòng Marketing',\n    experience_years: p.experience_years || '',\n    expected_salary: p.expected_salary || '',\n    salary_over_budget: Boolean(p.salary_over_budget),\n    ai_fit_score: score,\n    ai_skills: Array.isArray(p.ai_skills) ? p.ai_skills : [],\n    ai_recommendation: p.ai_recommendation || 'Tiềm năng',\n    alt_position_suggested: String(p.alt_position_suggested || '').trim(),\n    ai_summary: p.ai_summary || 'Ứng viên gửi CV qua Gmail.'\n  }\n}];"
+      },
+      "id": "triage-5-parse",
+      "name": "5. Chuẩn hóa Kết quả AI",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1040, 420]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            { "id": "c1", "leftValue": "={{ $json.is_spam }}", "rightValue": false, "operator": { "type": "boolean", "operation": "equals" } },
+            { "id": "c2", "leftValue": "={{ $json.is_valid_cv }}", "rightValue": true, "operator": { "type": "boolean", "operation": "equals" } }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "triage-if-1",
+      "name": "IF 1: CV hợp lệ & Không spam?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1260, 420]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+                "conditions": [{ "id": "s1", "leftValue": "={{ $json.ai_fit_score }}", "rightValue": 80, "operator": { "type": "number", "operation": "gte" } }],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Xuất sắc (>=80)"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+                "conditions": [
+                  { "id": "s2a", "leftValue": "={{ $json.ai_fit_score }}", "rightValue": 55, "operator": { "type": "number", "operation": "gte" } },
+                  { "id": "s2b", "leftValue": "={{ $json.ai_fit_score }}", "rightValue": 80, "operator": { "type": "number", "operation": "lt" } }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Tiềm năng (55-79)"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+                "conditions": [{ "id": "s3", "leftValue": "={{ $json.ai_fit_score }}", "rightValue": 55, "operator": { "type": "number", "operation": "lt" } }],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Chưa phù hợp (<55)"
+            }
+          ]
+        }
+      },
+      "id": "triage-switch",
+      "name": "SWITCH: Phân tầng AI Fit Score",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [1500, 400]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [{ "id": "b1", "leftValue": "={{ $json.salary_over_budget }}", "rightValue": false, "operator": { "type": "boolean", "operation": "equals" } }],
+          "combinator": "and"
+        }
+      },
+      "id": "triage-if-2",
+      "name": "IF 2: Lương trong ngân sách?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1760, 160]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://nexrall-hr-demo.netviet-hr-ios.workers.dev/api/integrations/n8n/candidates/inbound",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-NetViet-Inbound-Key", "value": "PASTE_X_NETVIET_INBOUND_KEY_HERE" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ...$json, notes: '[FAST-TRACK >=80đ] Ứng viên xuất sắc, trong ngân sách — ưu tiên mời PV ngay.' }) }}",
+        "options": {}
+      },
+      "id": "triage-fast-api",
+      "name": "[A1] Lưu NetViet HR (Fast-Track)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2020, 80]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "reply",
+        "messageId": "={{ $('5. Chuẩn hóa Kết quả AI').first().json.external_message_id }}",
+        "emailType": "html",
+        "message": "={{ '<p>Chào <strong>' + $('5. Chuẩn hóa Kết quả AI').first().json.name + '</strong>,</p><p>Hồ sơ của bạn (<strong>' + $json.application_code + '</strong>) rất ấn tượng với vị trí <strong>' + $('5. Chuẩn hóa Kết quả AI').first().json.position + '</strong>. Phòng HCNS NetViet mời bạn phản hồi 2 khung giờ thuận tiện trong tuần này để sắp xếp phỏng vấn ưu tiên nhé!</p><p>Trân trọng,<br/><strong>Phòng HCNS — NetViet Marketing Pro</strong></p>' }}",
+        "options": {}
+      },
+      "id": "triage-fast-mail",
+      "name": "[A1] Gmail Mời chọn lịch PV ưu tiên",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [2280, 80]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://nexrall-hr-demo.netviet-hr-ios.workers.dev/api/integrations/n8n/candidates/inbound",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-NetViet-Inbound-Key", "value": "PASTE_X_NETVIET_INBOUND_KEY_HERE" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ...$json, notes: '[CẦN BGĐ DUYỆT LƯƠNG] Ứng viên xuất sắc (>=80đ) nhưng lương kỳ vọng vượt trần ngân sách.' }) }}",
+        "options": {}
+      },
+      "id": "triage-bgd-api",
+      "name": "[A2] Lưu NetViet HR (Chờ BGĐ duyệt)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2020, 240]
+    },
+    {
+      "parameters": {
+        "sendTo": "trungductwice@gmail.com",
+        "subject": "={{ '[Cần BGĐ duyệt ngân sách] Ứng viên xuất sắc ' + $('5. Chuẩn hóa Kết quả AI').first().json.name + ' (' + $('5. Chuẩn hóa Kết quả AI').first().json.ai_fit_score + '/100)' }}",
+        "emailType": "html",
+        "message": "={{ '<p>Kính gửi <strong>Ban Giám Đốc</strong>,</p><p>Ứng viên <strong>' + $('5. Chuẩn hóa Kết quả AI').first().json.name + '</strong> đạt <strong>' + $('5. Chuẩn hóa Kết quả AI').first().json.ai_fit_score + '/100 điểm AI Fit</strong> cho vị trí <strong>' + $('5. Chuẩn hóa Kết quả AI').first().json.position + '</strong>, tuy nhiên mức lương kỳ vọng (<strong>' + $('5. Chuẩn hóa Kết quả AI').first().json.expected_salary + '</strong>) vượt trần ngân sách.</p><p>Vui lòng vào NetViet HR xem hồ sơ <strong>' + $json.application_code + '</strong> để duyệt ngoại lệ.</p>' }}",
+        "options": {}
+      },
+      "id": "triage-bgd-mail",
+      "name": "[A2] Gmail Báo BGĐ duyệt ngoại lệ",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [2280, 240]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://nexrall-hr-demo.netviet-hr-ios.workers.dev/api/integrations/n8n/candidates/inbound",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-NetViet-Inbound-Key", "value": "PASTE_X_NETVIET_INBOUND_KEY_HERE" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "triage-mid-api",
+      "name": "[B] Lưu NetViet HR (Tiềm năng)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, 420]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "reply",
+        "messageId": "={{ $('5. Chuẩn hóa Kết quả AI').first().json.external_message_id }}",
+        "emailType": "html",
+        "message": "={{ $json.reply_email.html }}",
+        "options": {}
+      },
+      "id": "triage-mid-mail",
+      "name": "[B] Gmail Xác nhận tiếp nhận",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [2020, 420]
+    },
+    {
+      "parameters": { "amount": 48, "unit": "hours" },
+      "id": "triage-mid-wait",
+      "name": "[B] Wait 48h (SLA)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [2280, 420]
+    },
+    {
+      "parameters": {
+        "sendTo": "trungductwice@gmail.com",
+        "subject": "={{ '[Nhắc SLA 48h] Kiểm tra hồ sơ ứng viên ' + $('5. Chuẩn hóa Kết quả AI').first().json.name }}",
+        "emailType": "html",
+        "message": "={{ '<p>Nhắc nhở SLA 48 giờ: Vui lòng kiểm tra trạng thái xử lý hồ sơ <strong>' + $('[B] Lưu NetViet HR (Tiềm năng)').first().json.application_code + '</strong> của ứng viên <strong>' + $('5. Chuẩn hóa Kết quả AI').first().json.name + '</strong> trên NetViet HR.</p>' }}",
+        "options": {}
+      },
+      "id": "triage-mid-sla",
+      "name": "[B] Gmail Cảnh báo SLA HCNS",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [2520, 420]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [{ "id": "a1", "leftValue": "={{ $json.alt_position_suggested }}", "rightValue": "", "operator": { "type": "string", "operation": "notEmpty" } }],
+          "combinator": "and"
+        }
+      },
+      "id": "triage-if-3",
+      "name": "IF 3: Khớp vị trí khác đang mở?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1760, 660]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "reply",
+        "messageId": "={{ $('5. Chuẩn hóa Kết quả AI').first().json.external_message_id }}",
+        "emailType": "html",
+        "message": "={{ '<p>Chào <strong>' + $json.name + '</strong>,</p><p>Cảm ơn bạn đã gửi CV! Hiện vị trí <strong>' + $json.position + '</strong> chưa thật sự khớp hoàn toàn, nhưng chúng tôi nhận thấy bạn rất phù hợp với vị trí <strong>' + $json.alt_position_suggested + '</strong> đang mở tại NetViet. Bạn có muốn chúng tôi chuyển hồ sơ sang vị trí này không?</p><p>Trân trọng,<br/><strong>Phòng HCNS — NetViet Marketing Pro</strong></p>' }}",
+        "options": {}
+      },
+      "id": "triage-alt-mail",
+      "name": "[C1] Gmail Gợi ý vị trí khác",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [2040, 580]
+    },
+    {
+      "parameters": { "amount": 24, "unit": "hours" },
+      "id": "triage-pool-wait",
+      "name": "[C2] Wait 24h (Tránh từ chối gấp)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [2040, 740]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "reply",
+        "messageId": "={{ $('5. Chuẩn hóa Kết quả AI').first().json.external_message_id }}",
+        "emailType": "html",
+        "message": "={{ '<p>Chào <strong>' + $('5. Chuẩn hóa Kết quả AI').first().json.name + '</strong>,</p><p>Cảm ơn bạn đã dành thời gian ứng tuyển vào <strong>NetViet Marketing Pro</strong>. Rất tiếc ở thời điểm hiện tại hồ sơ của bạn chưa thật sự phù hợp với vị trí này. Chúng tôi xin phép lưu hồ sơ vào <strong>Talent Pool</strong> để liên hệ khi có cơ hội phù hợp hơn.</p><p>Chúc bạn nhiều sức khỏe và thành công!<br/><strong>Phòng HCNS — NetViet Marketing Pro</strong></p>' }}",
+        "options": {}
+      },
+      "id": "triage-pool-mail",
+      "name": "[C2] Gmail Thư cảm ơn lịch sự",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [2300, 740]
+    }
+  ],
+  "connections": {
+    "1. Gmail Trigger (CV mới)": { "main": [[{ "node": "2. Đọc nội dung PDF CV", "type": "main", "index": 0 }]] },
+    "2. Đọc nội dung PDF CV": { "main": [[{ "node": "3. Chuẩn bị Prompt AI Triage", "type": "main", "index": 0 }]] },
+    "3. Chuẩn bị Prompt AI Triage": { "main": [[{ "node": "4. Gemini AI Chấm điểm & Phân tích", "type": "main", "index": 0 }]] },
+    "4. Gemini AI Chấm điểm & Phân tích": { "main": [[{ "node": "5. Chuẩn hóa Kết quả AI", "type": "main", "index": 0 }]] },
+    "5. Chuẩn hóa Kết quả AI": { "main": [[{ "node": "IF 1: CV hợp lệ & Không spam?", "type": "main", "index": 0 }]] },
+    "IF 1: CV hợp lệ & Không spam?": { "main": [[{ "node": "SWITCH: Phân tầng AI Fit Score", "type": "main", "index": 0 }], []] },
+    "SWITCH: Phân tầng AI Fit Score": {
+      "main": [
+        [{ "node": "IF 2: Lương trong ngân sách?", "type": "main", "index": 0 }],
+        [{ "node": "[B] Lưu NetViet HR (Tiềm năng)", "type": "main", "index": 0 }],
+        [{ "node": "IF 3: Khớp vị trí khác đang mở?", "type": "main", "index": 0 }]
+      ]
+    },
+    "IF 2: Lương trong ngân sách?": {
+      "main": [
+        [{ "node": "[A1] Lưu NetViet HR (Fast-Track)", "type": "main", "index": 0 }],
+        [{ "node": "[A2] Lưu NetViet HR (Chờ BGĐ duyệt)", "type": "main", "index": 0 }]
+      ]
+    },
+    "[A1] Lưu NetViet HR (Fast-Track)": { "main": [[{ "node": "[A1] Gmail Mời chọn lịch PV ưu tiên", "type": "main", "index": 0 }]] },
+    "[A2] Lưu NetViet HR (Chờ BGĐ duyệt)": { "main": [[{ "node": "[A2] Gmail Báo BGĐ duyệt ngoại lệ", "type": "main", "index": 0 }]] },
+    "[B] Lưu NetViet HR (Tiềm năng)": { "main": [[{ "node": "[B] Gmail Xác nhận tiếp nhận", "type": "main", "index": 0 }]] },
+    "[B] Gmail Xác nhận tiếp nhận": { "main": [[{ "node": "[B] Wait 48h (SLA)", "type": "main", "index": 0 }]] },
+    "[B] Wait 48h (SLA)": { "main": [[{ "node": "[B] Gmail Cảnh báo SLA HCNS", "type": "main", "index": 0 }]] },
+    "IF 3: Khớp vị trí khác đang mở?": {
+      "main": [
+        [{ "node": "[C1] Gmail Gợi ý vị trí khác", "type": "main", "index": 0 }],
+        [{ "node": "[C2] Wait 24h (Tránh từ chối gấp)", "type": "main", "index": 0 }]
+      ]
+    },
+    "[C2] Wait 24h (Tránh từ chối gấp)": { "main": [[{ "node": "[C2] Gmail Thư cảm ơn lịch sự", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}
