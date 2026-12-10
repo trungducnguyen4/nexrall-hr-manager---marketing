@@ -1,0 +1,119 @@
+{
+  "name": "NetViet HR — Tự động Tạo Tài Khoản khi Ứng viên Chấp nhận Offer",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "(\"Thư mời nhận việc\" OR \"Offer Letter\" OR \"APP-\") -from:me"
+        },
+        "options": {}
+      },
+      "id": "nv-offer-gmail-trigger",
+      "name": "[OFFER 1] Gmail Trigger (Phản hồi Thư mời nhận việc)",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const msg = $input.first().json;\nconst fromRaw = msg.from?.text || msg.from?.value?.[0]?.address || msg.From || '';\nconst emailMatch = fromRaw.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}/);\nconst senderEmail = emailMatch ? emailMatch[0].toLowerCase() : '';\nconst subject = msg.subject || msg.Subject || '';\nconst body = msg.text || msg.snippet || '';\nconst appMatch = (subject + ' ' + body).match(/APP-\\d{4}-\\d{4}/i);\nconst appCode = appMatch ? appMatch[0].toUpperCase() : '';\nconst messageId = msg.id || msg.messageId || '';\n\nconst prompt = `Bạn là trợ lý HR. Hãy đọc phản hồi email của ứng viên dưới đây và xác định xem ứng viên có CHÍNH THỨC ĐỒNG Ý / CHẤP NHẬN thư mời nhận việc (Offer Letter) hay không.\nChỉ trả về DUY NHẤT 1 JSON hợp lệ:\n{\"accepted\": true hoặc false, \"reason\": \"lý do ngắn gọn\"}\n\nTiêu đề: ${subject}\nNội dung:\n${body.slice(0, 1500)}`;\n\nreturn [{ json: { sender_email: senderEmail, application_code: appCode, external_message_id: messageId, prompt } }];"
+      },
+      "id": "nv-offer-build-prompt",
+      "name": "[OFFER 2] Chuẩn bị Prompt Kiểm tra Đồng ý Offer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=YOUR_GEMINI_API_KEY",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: $json.prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }) }}",
+        "options": {}
+      },
+      "id": "nv-offer-gemini",
+      "name": "[OFFER 3] Gemini AI Xác nhận Đồng ý Offer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const meta = $('[OFFER 2] Chuẩn bị Prompt Kiểm tra Đồng ý Offer').first().json;\nconst raw = $input.first().json?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet parsed = {};\ntry { parsed = JSON.parse(raw.replace(/```json|```/g, '').trim()); } catch (_) {}\nif (!parsed.accepted) return [];\nreturn [{ json: { email: meta.sender_email, application_code: meta.application_code, external_message_id: meta.external_message_id } }];"
+      },
+      "id": "nv-offer-filter",
+      "name": "[OFFER 4] Chỉ tiếp tục nếu Đã Đồng Ý",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [920, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://nexrall-hr-demo.netviet-hr-ios.workers.dev/api/integrations/n8n/candidates/offer-accepted",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NetViet-Inbound-Key",
+              "value": "PASTE_X_NETVIET_INBOUND_KEY_HERE"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ email: $json.email, application_code: $json.application_code }) }}",
+        "options": {}
+      },
+      "id": "nv-offer-onboard-api",
+      "name": "[OFFER 5] Tạo tài khoản nhân viên trên NetViet HR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1160, 300]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "reply",
+        "messageId": "={{ $('[OFFER 2] Chuẩn bị Prompt Kiểm tra Đồng ý Offer').first().json.external_message_id }}",
+        "emailType": "html",
+        "message": "={{ $json.welcome_email.html }}",
+        "options": {}
+      },
+      "id": "nv-offer-reply-welcome",
+      "name": "[OFFER 6] Gmail Reply Tài khoản Onboarding",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1400, 300]
+    }
+  ],
+  "connections": {
+    "[OFFER 1] Gmail Trigger (Phản hồi Thư mời nhận việc)": {
+      "main": [[{ "node": "[OFFER 2] Chuẩn bị Prompt Kiểm tra Đồng ý Offer", "type": "main", "index": 0 }]]
+    },
+    "[OFFER 2] Chuẩn bị Prompt Kiểm tra Đồng ý Offer": {
+      "main": [[{ "node": "[OFFER 3] Gemini AI Xác nhận Đồng ý Offer", "type": "main", "index": 0 }]]
+    },
+    "[OFFER 3] Gemini AI Xác nhận Đồng ý Offer": {
+      "main": [[{ "node": "[OFFER 4] Chỉ tiếp tục nếu Đã Đồng Ý", "type": "main", "index": 0 }]]
+    },
+    "[OFFER 4] Chỉ tiếp tục nếu Đã Đồng Ý": {
+      "main": [[{ "node": "[OFFER 5] Tạo tài khoản nhân viên trên NetViet HR", "type": "main", "index": 0 }]]
+    },
+    "[OFFER 5] Tạo tài khoản nhân viên trên NetViet HR": {
+      "main": [[{ "node": "[OFFER 6] Gmail Reply Tài khoản Onboarding", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}
