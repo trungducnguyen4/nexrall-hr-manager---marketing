@@ -10,9 +10,13 @@ function secureAssetResponse(response, pathname) {
   headers.set('Referrer-Policy', 'no-referrer');
   headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
   if (pathname === '/' || pathname.endsWith('.html')) {
-    headers.set('Cache-Control', 'no-store, max-age=0');
+    headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     // The UI is a module SPA and currently loads a vetted logo from R2.
     headers.set('Content-Security-Policy', "default-src 'self'; img-src 'self' https://pub-84c3902526ad4c82b488275b43b39e3a.r2.dev https://api.vietqr.io data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.tailwindcss.com; connect-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
+  } else if (pathname === '/sw.js' || pathname === '/manifest.webmanifest') {
+    headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+  } else if (pathname.endsWith('.js') || pathname.endsWith('.css')) {
+    headers.set('Cache-Control', 'no-cache, must-revalidate');
   }
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
