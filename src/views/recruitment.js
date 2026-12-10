@@ -215,50 +215,122 @@ export async function renderRecruitment(el, me) {
         return;
       }
 
-      listEl.innerHTML = `<div style="display:grid;gap:12px;">` + (pageData.rows || []).map(c => {
-        const st = stageInfo(c.stage);
-        return `
-          <div class="card" style="padding:16px;border-left:4px solid ${st.color};">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
-              <div style="min-width:0;flex:1;">
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-                  <span style="font-size:15px;font-weight:700;color:var(--text,#0F172A);">${esc(c.name)}</span>
-                  ${c.application_code ? `<span style="padding:2px 8px;border-radius:6px;background:#FFF3F0;color:#EE4D2D;font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums;">${esc(c.application_code)}</span>` : ''}
-                  <span style="padding:3px 10px;border-radius:999px;background:${st.bg};color:${st.color};font-size:11.5px;font-weight:700;">${esc(st.label)}</span>
+      listEl.innerHTML = `
+        <style>
+          .recruit-table-wrap { background:#fff; border:1px solid #E2E8F0; border-radius:14px; overflow:hidden; }
+          .recruit-grid-table { width:100%; border-collapse:collapse; text-align:left; font-size:13px; }
+          .recruit-grid-table thead th { background:#F8FAFC; color:#64748B; font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.04em; padding:11px 14px; border-bottom:1px solid #E2E8F0; white-space:nowrap; }
+          .recruit-grid-table tbody tr { border-bottom:1px solid #F1F5F9; transition:background 0.12s ease; }
+          .recruit-grid-table tbody tr:last-child { border-bottom:none; }
+          .recruit-grid-table tbody tr:hover { background:#F8FAFC; }
+          .recruit-grid-table tbody td { padding:12px 14px; vertical-align:top; }
+          .recruit-mobile-cards { display:none; }
+          @media (max-width: 900px) {
+            .recruit-table-wrap { display:none; }
+            .recruit-mobile-cards { display:grid; gap:10px; }
+          }
+        </style>
+        <div class="recruit-table-wrap">
+          <div style="overflow-x:auto;">
+            <table class="recruit-grid-table">
+              <thead>
+                <tr>
+                  <th style="width:28%;">Ứng viên</th>
+                  <th style="width:24%;">Vị trí &amp; Phòng ban</th>
+                  <th style="width:18%;">Trạng thái &amp; Gmail</th>
+                  <th style="width:16%;">Ngày nộp / Lịch PV</th>
+                  <th style="width:14%;text-align:right;">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${(pageData.rows || []).map(c => {
+                  const st = stageInfo(c.stage);
+                  const initials = String(c.name || '?').trim().split(/\s+/).slice(-2).map(w => w[0]?.toUpperCase() || '').join('').slice(0, 2);
+                  return `
+                    <tr>
+                      <td>
+                        <div style="display:flex;align-items:flex-start;gap:10px;">
+                          <div style="width:34px;height:34px;border-radius:10px;background:#FFF3F0;color:#EE4D2D;font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px;">${esc(initials)}</div>
+                          <div style="min-width:0;">
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                              <span style="font-weight:700;color:#0F172A;font-size:13.5px;">${esc(c.name)}</span>
+                              ${c.application_code ? `<span style="padding:1px 6px;border-radius:5px;background:#FFF3F0;color:#EE4D2D;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;">${esc(c.application_code)}</span>` : ''}
+                            </div>
+                            <div style="font-size:12px;color:#64748B;margin-top:2px;display:flex;flex-direction:column;gap:1px;">
+                              ${c.email ? `<span style="overflow:hidden;text-overflow:ellipsis;">${esc(c.email)}</span>` : ''}
+                              ${c.phone ? `<span style="font-variant-numeric:tabular-nums;">${esc(c.phone)}</span>` : ''}
+                            </div>
+                            ${c.ai_summary ? `
+                              <div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#FFF8F6;border:1px solid #FED7CC;font-size:11.5px;color:#334155;line-height:1.45;">
+                                <strong style="color:#C8361A;">AI Scan:</strong> ${esc(c.ai_summary.slice(0, 140))}${c.ai_summary.length > 140 ? '…' : ''}
+                              </div>
+                            ` : ''}
+                            ${c.notes ? `<div style="margin-top:5px;font-size:11.5px;color:#64748B;font-style:italic;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(c.notes)}">Ghi chú: ${esc(c.notes)}</div>` : ''}
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <div style="font-weight:600;color:#1E293B;line-height:1.35;">${esc(c.position || 'Chưa rõ vị trí')}</div>
+                        <div style="font-size:12px;color:#64748B;margin-top:3px;">${esc(c.department || '—')}</div>
+                        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;font-size:11.5px;color:#475569;">
+                          ${c.experience_years ? `<span style="padding:1px 6px;border-radius:4px;background:#F1F5F9;">${esc(c.experience_years)}</span>` : ''}
+                          ${c.expected_salary ? `<span style="padding:1px 6px;border-radius:4px;background:#F1F5F9;">${esc(c.expected_salary)}</span>` : ''}
+                          ${c.cv_url ? `<a href="${esc(c.cv_url)}" target="_blank" rel="noopener" style="color:#EE4D2D;font-weight:600;text-decoration:none;">Xem CV &rarr;</a>` : ''}
+                        </div>
+                      </td>
+                      <td>
+                        <div style="display:flex;flex-direction:column;align-items:flex-start;gap:5px;">
+                          <span style="padding:3px 10px;border-radius:999px;background:${st.bg};color:${st.color};font-size:11.5px;font-weight:700;white-space:nowrap;">${esc(st.label)}</span>
+                          ${emailBadgeHTML(c.email_status)}
+                          ${aiFitBadgeHTML(c.ai_fit_score, c.ai_recommendation)}
+                        </div>
+                      </td>
+                      <td style="font-size:12px;color:#475569;font-variant-numeric:tabular-nums;">
+                        ${c.apply_date ? `<div style="font-weight:600;color:#1E293B;">${fmtDate(c.apply_date)}</div>` : '<div>—</div>'}
+                        ${c.interview_at ? `<div style="margin-top:3px;color:#C2410C;font-weight:600;">PV: ${esc(c.interview_at)}</div>` : ''}
+                        ${c.source ? `<div style="margin-top:2px;color:#64748B;font-size:11.5px;">${esc(c.source)}</div>` : ''}
+                      </td>
+                      <td style="text-align:right;white-space:nowrap;">
+                        <div style="display:inline-flex;align-items:center;gap:5px;justify-content:flex-end;">
+                          <button type="button" class="btn-secondary btn-sm btn-resend-mail" data-id="${c.id}" style="display:inline-flex;align-items:center;gap:4px;padding:5px 8px;" title="Gửi lại Gmail" ${!c.email ? 'disabled' : ''}>${icon('mail', 'xs')}</button>
+                          <button type="button" class="btn-secondary btn-sm btn-edit-cand" data-id="${c.id}" style="display:inline-flex;align-items:center;gap:4px;padding:5px 10px;">${icon('pencil', 'xs')} <span>Xử lý</span></button>
+                          ${canManageAll ? `<button type="button" class="btn-secondary btn-sm btn-del-cand" data-id="${c.id}" style="color:#DC2626;display:inline-flex;align-items:center;padding:5px 8px;" title="Xóa hồ sơ">${icon('trash2', 'xs')}</button>` : ''}
+                        </div>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="recruit-mobile-cards">
+          ${(pageData.rows || []).map(c => {
+            const st = stageInfo(c.stage);
+            return `
+              <div class="card" style="padding:14px;border-left:4px solid ${st.color};">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px;">
+                  <div>
+                    <div style="font-weight:700;font-size:14px;color:#0F172A;">${esc(c.name)}</div>
+                    <div style="font-size:12px;color:#64748B;">${esc(c.position || '—')} · ${esc(c.department || '—')}</div>
+                  </div>
+                  <span style="padding:2px 8px;border-radius:999px;background:${st.bg};color:${st.color};font-size:11px;font-weight:700;white-space:nowrap;">${esc(st.label)}</span>
+                </div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                  ${c.application_code ? `<span style="padding:1px 6px;border-radius:5px;background:#FFF3F0;color:#EE4D2D;font-size:11px;font-weight:700;">${esc(c.application_code)}</span>` : ''}
                   ${emailBadgeHTML(c.email_status)}
                   ${aiFitBadgeHTML(c.ai_fit_score, c.ai_recommendation)}
                 </div>
-                <div style="font-size:13.5px;font-weight:600;color:#334155;margin-bottom:4px;">
-                  ${esc(c.position || 'Chưa rõ vị trí')} ${c.department ? `· <span style="color:#64748B;font-weight:500;">${esc(c.department)}</span>` : ''}
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="btn-secondary btn-sm btn-edit-cand" data-id="${c.id}" style="flex:1;justify-content:center;display:inline-flex;align-items:center;gap:4px;">${icon('pencil', 'xs')} <span>Xử lý</span></button>
+                  <button type="button" class="btn-secondary btn-sm btn-resend-mail" data-id="${c.id}" style="display:inline-flex;align-items:center;gap:4px;" ${!c.email ? 'disabled' : ''}>${icon('mail', 'xs')} <span>Gmail</span></button>
+                  ${canManageAll ? `<button type="button" class="btn-secondary btn-sm btn-del-cand" data-id="${c.id}" style="color:#DC2626;display:inline-flex;align-items:center;">${icon('trash2', 'xs')}</button>` : ''}
                 </div>
-                <div style="display:flex;flex-wrap:wrap;gap:12px;font-size:12.5px;color:#64748B;">
-                  ${c.email ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('mail', 'xs')} ${esc(c.email)}</span>` : ''}
-                  ${c.phone ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('smartPhone', 'xs')} ${esc(c.phone)}</span>` : ''}
-                  ${c.experience_years ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('briefcaseBusiness', 'xs')} ${esc(c.experience_years)}</span>` : ''}
-                  ${c.expected_salary ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('banknote', 'xs')} ${esc(c.expected_salary)}</span>` : ''}
-                  ${c.apply_date ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('calendarDays', 'xs')} ${fmtDate(c.apply_date)}</span>` : ''}
-                  ${c.source ? `<span style="display:inline-flex;align-items:center;gap:4px;">${icon('globe', 'xs')} ${esc(c.source)}</span>` : ''}
-                </div>
-                ${c.ai_summary ? `
-                  <div style="margin-top:8px;padding:10px 12px;border-radius:10px;background:#FFF8F6;border:1px solid #FED7CC;font-size:12.5px;color:#334155;">
-                    <div style="display:flex;align-items:center;gap:6px;font-weight:700;color:#C8361A;margin-bottom:4px;">${icon('brain', 'xs')} <span>Tóm tắt CV bằng AI</span></div>
-                    <div style="white-space:pre-line;line-height:1.55;">${esc(c.ai_summary)}</div>
-                    ${c.ai_skills ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">${String(c.ai_skills).split(',').map(s => s.trim()).filter(Boolean).slice(0, 8).map(sk => `<span style="padding:2px 8px;border-radius:6px;background:#FFFFFF;border:1px solid #FDBA9A;color:#9A3412;font-size:11px;font-weight:600;">${esc(sk)}</span>`).join('')}</div>` : ''}
-                  </div>
-                ` : ''}
-                ${c.notes ? `<div style="margin-top:6px;font-size:12.5px;color:#475569;background:#F8FAFC;padding:8px 10px;border-radius:8px;">${esc(c.notes)}</div>` : ''}
               </div>
-
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                ${c.cv_url ? `<a href="${esc(c.cv_url)}" target="_blank" rel="noopener" class="btn-secondary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center;gap:5px;">${icon('fileText', 'xs')} <span>Xem CV</span></a>` : ''}
-                <button type="button" class="btn-secondary btn-sm btn-resend-mail" data-id="${c.id}" style="display:inline-flex;align-items:center;gap:5px;" ${!c.email ? 'disabled title="Ứng viên chưa có email"' : ''}>${icon('mail', 'xs')} <span>Gửi Gmail</span></button>
-                <button type="button" class="btn-secondary btn-sm btn-edit-cand" data-id="${c.id}" style="display:inline-flex;align-items:center;gap:5px;">${icon('pencil', 'xs')} <span>Xử lý</span></button>
-                ${canManageAll ? `<button type="button" class="btn-secondary btn-sm btn-del-cand" data-id="${c.id}" style="color:#DC2626;display:inline-flex;align-items:center;" title="Xóa hồ sơ">${icon('trash2', 'xs')}</button>` : ''}
-              </div>
-            </div>
-          </div>
-        `;
-      }).join('') + `</div>` + paginationHTML(pageData);
+            `;
+          }).join('')}
+        </div>
+      ` + paginationHTML(pageData);
 
       bindPagination(listEl, (p) => { currentPage = p; loadCandidates(false); });
 

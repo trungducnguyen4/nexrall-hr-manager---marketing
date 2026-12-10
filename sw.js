@@ -1,5 +1,5 @@
 /* NetViet HR – Marketing – Service Worker (PWA & Web Push) */
-const CACHE = 'netviet-hr-v37-recruitment-modal-ux';
+const CACHE = 'netviet-hr-v38-recruitment-grid-table';
 const CORE = ['/', '/index.html', '/favicon.png', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {
