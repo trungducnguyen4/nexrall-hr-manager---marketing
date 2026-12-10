@@ -1,0 +1,281 @@
+{
+  "name": "NetViet HR — Tuyển dụng All-in-One (Outbound Gmail + Offer Letter & Inbound AI CV Scan)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "netviet-recruitment-gmail",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "nv-out-webhook",
+      "name": "[OUT 1] Webhook NetViet HR",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 180]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst body = item.json.body || item.json;\nconst attachments = body?.email?.attachments || [];\nconst out = { json: item.json };\nif (Array.isArray(attachments) && attachments.length > 0 && attachments[0].content_base64) {\n  const att = attachments[0];\n  out.binary = {\n    offer_letter: {\n      data: att.content_base64,\n      mimeType: att.mimeType || 'text/html',\n      fileName: att.filename || 'Thu-Moi-Nhan-Viec.html'\n    }\n  };\n}\nreturn [out];"
+      },
+      "id": "nv-out-attachment",
+      "name": "[OUT 2] Chuẩn bị File Offer Letter",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 180]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.body.email.to }}",
+        "subject": "={{ $json.body.email.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.body.email.html }}",
+        "options": {
+          "senderName": "={{ $json.body.email.sender_name || 'Phòng HCNS — NetViet Marketing Pro' }}",
+          "replyTo": "={{ $json.body.email.reply_to || '' }}",
+          "attachmentsUi": {
+            "attachmentsBinary": [
+              {
+                "property": "offer_letter"
+              }
+            ]
+          }
+        }
+      },
+      "id": "nv-out-gmail",
+      "name": "[OUT 3] Gmail — Gửi xác nhận / PV / Offer",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [700, 180]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"ok\": true, \"event\": $('[OUT 1] Webhook NetViet HR').item.json.body.event, \"application_code\": $('[OUT 1] Webhook NetViet HR').item.json.body.candidate.application_code, \"gmail_message_id\": $json.id || null } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "nv-out-respond",
+      "name": "[OUT 4] Respond 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [960, 180]
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "has:attachment (CV OR ứng tuyển OR apply OR resume OR tuyển dụng) -from:me"
+        },
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "id": "nv-in-gmail-trigger",
+      "name": "[IN 1] Gmail Trigger (Thư ứng tuyển có CV)",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 500]
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "attachment_0",
+        "options": {}
+      },
+      "id": "nv-in-pdf-extract",
+      "name": "[IN 2] Đọc nội dung PDF CV",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [440, 500],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const trigger = $('[IN 1] Gmail Trigger (Thư ứng tuyển có CV)').first().json;\nconst pdfText = $input.first().json.text || '';\nconst fromRaw = trigger.from?.text || trigger.from?.value?.[0]?.address || trigger.From || '';\nconst emailMatch = fromRaw.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}/);\nconst senderEmail = emailMatch ? emailMatch[0].toLowerCase() : '';\nconst senderName = fromRaw.replace(/<.*>/, '').replace(/\"/g, '').trim() || 'Ứng viên qua Gmail';\nconst subject = trigger.subject || trigger.Subject || 'Ứng tuyển qua Gmail';\nconst emailBody = trigger.text || trigger.snippet || '';\nconst messageId = trigger.id || trigger.messageId || '';\n\nconst prompt = `Bạn là chuyên viên tuyển dụng (HR) của NetViet Marketing Pro. Hãy đọc email và nội dung CV đính kèm dưới đây, trích xuất thông tin ứng viên và trả về DUY NHẤT 1 JSON hợp lệ (không markdown, không giải thích):\n{\n  \"name\": \"Họ và tên ứng viên\",\n  \"phone\": \"Số điện thoại (nếu có)\",\n  \"position\": \"Vị trí ứng tuyển phù hợp nhất\",\n  \"department\": \"Phòng Marketing | Phòng Sản xuất Nội dung | Phòng HCNS | Phòng Kinh doanh | Phòng IT | Phòng Kế toán\",\n  \"experience_years\": \"VD: 2 năm\",\n  \"expected_salary\": \"Mức lương kỳ vọng nếu có\",\n  \"ai_fit_score\": 82,\n  \"ai_skills\": [\"Kỹ năng 1\", \"Kỹ năng 2\", \"Kỹ năng 3\"],\n  \"ai_recommendation\": \"Nên phỏng vấn | Cân nhắc | Chưa phù hợp\",\n  \"ai_summary\": \"Tóm tắt ngắn gọn 3 gạch đầu dòng bằng tiếng Việt về điểm mạnh, kinh nghiệm nổi bật và điểm cần lưu ý của ứng viên\"\n}\n\n--- THÔNG TIN EMAIL ---\nNgười gửi: ${senderName} <${senderEmail}>\nTiêu đề: ${subject}\nNội dung email:\n${emailBody.slice(0, 2000)}\n\n--- NỘI DUNG CV PDF ---\n${pdfText.slice(0, 8000)}`;\n\nreturn [{\n  json: {\n    external_message_id: messageId,\n    sender_email: senderEmail,\n    sender_name: senderName,\n    subject,\n    prompt\n  }\n}];"
+      },
+      "id": "nv-in-build-prompt",
+      "name": "[IN 3] Chuẩn bị Prompt AI Scan CV",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 500]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=YOUR_GEMINI_API_KEY",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: $json.prompt }] }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } }) }}",
+        "options": {}
+      },
+      "id": "nv-in-gemini-scan",
+      "name": "[IN 4] Gemini AI Scan & Tóm tắt CV",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [920, 500]
+    },
+    {
+      "parameters": {
+        "jsCode": "const meta = $('[IN 3] Chuẩn bị Prompt AI Scan CV').first().json;\nconst rawText = $input.first().json?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet parsed = {};\ntry {\n  parsed = JSON.parse(rawText.replace(/```json|```/g, '').trim());\n} catch (_) {\n  parsed = {};\n}\nreturn [{\n  json: {\n    external_message_id: meta.external_message_id,\n    name: parsed.name || meta.sender_name,\n    email: meta.sender_email,\n    phone: parsed.phone || '',\n    position: parsed.position || meta.subject,\n    department: parsed.department || 'Phòng Marketing',\n    experience_years: parsed.experience_years || '',\n    expected_salary: parsed.expected_salary || '',\n    ai_fit_score: typeof parsed.ai_fit_score === 'number' ? parsed.ai_fit_score : null,\n    ai_skills: Array.isArray(parsed.ai_skills) ? parsed.ai_skills : [],\n    ai_recommendation: parsed.ai_recommendation || 'Cân nhắc',\n    ai_summary: parsed.ai_summary || 'Ứng viên gửi CV trực tiếp qua Gmail.'\n  }\n}];"
+      },
+      "id": "nv-in-parse-json",
+      "name": "[IN 5] Chuẩn hóa JSON Ứng viên",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1160, 500]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://nexrall-hr-demo.netviet-hr-ios.workers.dev/api/integrations/n8n/candidates/inbound",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NetViet-Inbound-Key",
+              "value": "PASTE_X_NETVIET_INBOUND_KEY_HERE"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "nv-in-post-netviet",
+      "name": "[IN 6] Đẩy hồ sơ vào NetViet HR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1400, 500]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "reply",
+        "messageId": "={{ $('[IN 3] Chuẩn bị Prompt AI Scan CV').first().json.external_message_id }}",
+        "emailType": "html",
+        "message": "={{ $json.reply_email.html }}",
+        "options": {}
+      },
+      "id": "nv-in-gmail-reply",
+      "name": "[IN 7] Gmail Reply xác nhận (Cùng thread)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1640, 500]
+    }
+  ],
+  "connections": {
+    "[OUT 1] Webhook NetViet HR": {
+      "main": [
+        [
+          {
+            "node": "[OUT 2] Chuẩn bị File Offer Letter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[OUT 2] Chuẩn bị File Offer Letter": {
+      "main": [
+        [
+          {
+            "node": "[OUT 3] Gmail — Gửi xác nhận / PV / Offer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[OUT 3] Gmail — Gửi xác nhận / PV / Offer": {
+      "main": [
+        [
+          {
+            "node": "[OUT 4] Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IN 1] Gmail Trigger (Thư ứng tuyển có CV)": {
+      "main": [
+        [
+          {
+            "node": "[IN 2] Đọc nội dung PDF CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IN 2] Đọc nội dung PDF CV": {
+      "main": [
+        [
+          {
+            "node": "[IN 3] Chuẩn bị Prompt AI Scan CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IN 3] Chuẩn bị Prompt AI Scan CV": {
+      "main": [
+        [
+          {
+            "node": "[IN 4] Gemini AI Scan & Tóm tắt CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IN 4] Gemini AI Scan & Tóm tắt CV": {
+      "main": [
+        [
+          {
+            "node": "[IN 5] Chuẩn hóa JSON Ứng viên",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IN 5] Chuẩn hóa JSON Ứng viên": {
+      "main": [
+        [
+          {
+            "node": "[IN 6] Đẩy hồ sơ vào NetViet HR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "[IN 6] Đẩy hồ sơ vào NetViet HR": {
+      "main": [
+        [
+          {
+            "node": "[IN 7] Gmail Reply xác nhận (Cùng thread)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
