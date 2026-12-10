@@ -107,6 +107,16 @@ export async function ensureRecruitmentSchema(env) {
     "ALTER TABLE candidates ADD COLUMN offer_salary TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN offer_probation TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN offer_deadline TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN offer_probation_salary TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN leader_verdict TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN leader_proposed_salary TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN leader_comment TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN test_status TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN test_url TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN portfolio_links TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN interview_mode TEXT DEFAULT 'online'",
+    "ALTER TABLE candidates ADD COLUMN interviewer_ids TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN calendar_event_id TEXT DEFAULT ''",
   ];
   for (const sql of alterCols) {
     try { await env.DB.prepare(sql).run(); } catch (_) {}
@@ -543,6 +553,56 @@ export function mapStageToEventType(stage) {
   return null;
 }
 
+export async function previewStageEmail(env, candidate, targetStage) {
+  await ensureRecruitmentSchema(env);
+  const settings = await getAutomationSettings(env);
+  const companyName = await getCompanyName(env);
+  const eventType = mapStageToEventType(targetStage) || 'candidate.applied';
+  const appCode = candidate?.application_code || generateApplicationCode(candidate?.id || 0);
+  const vars = {
+    name: candidate?.name || 'Ứng viên',
+    email: candidate?.email || '',
+    phone: candidate?.phone || '',
+    position: candidate?.position || 'Vị trí ứng tuyển',
+    department: candidate?.department || 'NetViet',
+    application_code: appCode,
+    company_name: companyName,
+    sender_name: settings.sender_name || `Phòng HCNS — ${companyName}`,
+    stage_label: STAGE_LABELS[targetStage || candidate?.stage] || 'Mới tiếp nhận',
+    interview_at: candidate?.interview_at || 'Sẽ thông báo cụ thể qua điện thoại/email',
+    interview_location: candidate?.interview_location || (candidate?.interview_mode === 'offline' ? 'Văn phòng NetViet Media' : 'Google Meet (link sẽ đính kèm trong lịch mời)'),
+    offer_start_date: candidate?.offer_start_date || 'Theo thỏa thuận cùng Phòng HCNS',
+    offer_salary: candidate?.offer_salary || candidate?.leader_proposed_salary || candidate?.expected_salary || 'Theo thỏa thuận khi phỏng vấn',
+    offer_probation: candidate?.offer_probation || '02 tháng (85% lương chính thức)',
+    offer_deadline: candidate?.offer_deadline || 'Trong vòng 03 ngày làm việc kể từ ngày nhận thư',
+  };
+  let subjectTpl = settings.subject_applied || DEFAULT_SETTINGS.subject_applied;
+  let bodyTpl = settings.body_applied || DEFAULT_SETTINGS.body_applied;
+  if (eventType === 'candidate.interview') {
+    subjectTpl = settings.subject_interview || DEFAULT_SETTINGS.subject_interview;
+    bodyTpl = DEFAULT_SETTINGS.body_interview;
+  } else if (eventType === 'candidate.offer') {
+    subjectTpl = settings.subject_offer || DEFAULT_SETTINGS.subject_offer;
+    bodyTpl = DEFAULT_SETTINGS.body_offer;
+  } else if (eventType === 'candidate.rejected') {
+    subjectTpl = settings.subject_rejected || DEFAULT_SETTINGS.subject_rejected;
+    bodyTpl = settings.body_rejected || DEFAULT_SETTINGS.body_rejected;
+  }
+  bodyTpl = String(bodyTpl || '').split('\n').filter(line => !/\{\{\s*notes\s*\}\}/i.test(line)).join('\n');
+  const subject = renderEmailTemplate(subjectTpl, vars);
+  const renderedMd = renderEmailTemplate(bodyTpl, vars);
+  const text = renderedMd.replace(/\*\*/g, '');
+  const html = buildHtmlEmail({ subject, textBody: renderedMd, companyName, applicationCode: appCode });
+  return {
+    event_type: eventType,
+    to: candidate?.email || '',
+    subject,
+    text,
+    html,
+    has_offer_attachment: eventType === 'candidate.offer',
+  };
+}
+
 export async function dispatchRecruitmentEvent(env, {
   eventType,
   candidate,
@@ -624,14 +684,25 @@ export async function dispatchRecruitmentEvent(env, {
   } else {
     try {
       if (settings.provider === 'n8n_webhook' || settings.provider === 'apps_script_gmail') {
+        const v2EventMap = {
+          'candidate.applied': 'candidate.applied',
+          'candidate.interview': 'interview.scheduled',
+          'candidate.offer': 'offer.sent',
+          'candidate.rejected': 'candidate.rejected',
+        };
+        const logRefId = `LOG-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(Date.now()).slice(-4)}`;
         const payloadObj = {
+          log_id: logRefId,
           event: eventType,
+          event_type: v2EventMap[eventType] || eventType,
+          delay_hours: eventType === 'candidate.rejected' ? 12 : 0,
           timestamp: new Date().toISOString(),
           company: { name: companyName },
           candidate: {
             id: candidate?.id || null,
             application_code: appCode,
             name: candidate?.name || '',
+            full_name: candidate?.name || '',
             email: recipientEmail,
             phone: candidate?.phone || '',
             position: vars.position,
@@ -656,6 +727,21 @@ export async function dispatchRecruitmentEvent(env, {
             sender_name: vars.sender_name,
             reply_to: settings.reply_to_email || '',
             attachments,
+          },
+          email_payload: {
+            to: recipientEmail,
+            from_name: vars.sender_name,
+            reply_to: settings.reply_to_email || '',
+            subject,
+            html_body: htmlBody,
+            attachments,
+          },
+          interview: {
+            start_time: candidate?.interview_at || '',
+            duration_minutes: 45,
+            mode: candidate?.interview_mode || 'online',
+            location_or_link: candidate?.interview_location || '',
+            interviewer_ids: candidate?.interviewer_ids || '',
           },
         };
         const payloadText = JSON.stringify(payloadObj);

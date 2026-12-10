@@ -2760,7 +2760,8 @@ export async function handle(request, env, ctx) {
     path === '/api/public/jobs' ||
     path === '/api/public/apply' ||
     path === '/api/integrations/n8n/candidates/inbound' ||
-    path === '/api/integrations/n8n/candidates/offer-accepted'
+    path === '/api/integrations/n8n/candidates/offer-accepted' ||
+    path.startsWith('/api/integrations/n8n/email-logs/')
   ) {
     const pubRes = await handlePublicRecruitmentRoutes(request, env, path, ctx, {
       rateLimit,

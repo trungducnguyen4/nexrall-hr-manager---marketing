@@ -11,6 +11,7 @@ import {
   generateApplicationCode,
   generateInboundApiKey,
   buildCandidateReplyEmail,
+  previewStageEmail,
   buildWelcomeOnboardEmail,
   getAutomationSettings,
   mapStageToEventType,
@@ -400,6 +401,51 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
     }, 201);
   }
 
+  // ── N8N CALLBACK: UPDATE REAL EMAIL DELIVERY STATUS & MEET LINK ──
+  const emailLogCbMatch = path.match(/^\/api\/integrations\/n8n\/email-logs\/([^/]+)$/);
+  if (emailLogCbMatch && (request.method === 'PATCH' || request.method === 'POST')) {
+    await ensureRecruitmentSchema(env);
+    const settings = await getAutomationSettings(env);
+    const providedKey = String(
+      request.headers.get('X-NetViet-Inbound-Key') ||
+      request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') ||
+      ''
+    ).trim();
+    if (!settings.inbound_api_key || !providedKey || providedKey !== settings.inbound_api_key) {
+      return json({ error: 'Unauthorized: X-NetViet-Inbound-Key không hợp lệ' }, 401);
+    }
+
+    const logIdParam = decodeURIComponent(emailLogCbMatch[1]);
+    const b = await request.json().catch(() => ({}));
+    const rawStatus = String(b.status || '').toLowerCase();
+    const mappedStatus = rawStatus === 'sent' || rawStatus === 'success' ? 'sent' : 'failed';
+    const errMsg = String(b.error_message || b.error || '').trim();
+    const appCode = String(b.application_code || '').trim();
+    const meetLink = String(b.meet_link || '').trim();
+    const calEventId = String(b.calendar_event_id || '').trim();
+
+    const numericId = /^\d+$/.test(logIdParam) ? Number(logIdParam) : null;
+    if (numericId) {
+      await env.DB.prepare('UPDATE recruitment_delivery_logs SET status = ?, error_message = ? WHERE id = ?')
+        .bind(mappedStatus, errMsg, numericId).run().catch(() => {});
+    } else if (appCode) {
+      await env.DB.prepare(
+        'UPDATE recruitment_delivery_logs SET status = ?, error_message = ? WHERE id = (SELECT id FROM recruitment_delivery_logs WHERE application_code = ? ORDER BY id DESC LIMIT 1)'
+      ).bind(mappedStatus, errMsg, appCode).run().catch(() => {});
+    }
+
+    if (appCode) {
+      await env.DB.prepare('UPDATE candidates SET email_status = ? WHERE application_code = ?')
+        .bind(mappedStatus, appCode).run().catch(() => {});
+      if (meetLink) {
+        await env.DB.prepare('UPDATE candidates SET interview_location = ?, calendar_event_id = ? WHERE application_code = ?')
+          .bind(meetLink, calEventId, appCode).run().catch(() => {});
+      }
+    }
+
+    return json({ ok: true, status: mappedStatus, application_code: appCode || null });
+  }
+
   // ── AUTO-ONBOARD WHEN CANDIDATE ACCEPTS OFFER VIA GMAIL (Secured by X-NetViet-Inbound-Key) ──
   if (path === '/api/integrations/n8n/candidates/offer-accepted' && request.method === 'POST') {
     await ensureRecruitmentSchema(env);
@@ -644,8 +690,10 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
       const cols = [
         'name', 'position', 'department', 'apply_date', 'source', 'stage',
         'notes', 'email', 'phone', 'cv_url', 'expected_salary', 'experience_years',
-        'interview_at', 'interview_location',
-        'offer_start_date', 'offer_salary', 'offer_probation', 'offer_deadline',
+        'interview_at', 'interview_location', 'interview_mode', 'interviewer_ids',
+        'offer_start_date', 'offer_salary', 'offer_probation_salary', 'offer_probation', 'offer_deadline',
+        'leader_verdict', 'leader_proposed_salary', 'leader_comment',
+        'test_status', 'test_url', 'portfolio_links', 'calendar_event_id',
       ];
       const setStrs = [];
       const vals = [];
@@ -722,6 +770,143 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
       fetchImpl,
     });
     return json(result, result.ok ? 200 : 502);
+  }
+
+  // ── CANDIDATE DETAIL DRAWER DATA (Duplicates + Email Logs + Interviewers) ──
+  const candDetailMatch = path.match(/^\/api\/candidates\/(\d+)\/detail$/);
+  if (candDetailMatch && request.method === 'GET') {
+    const candidateId = parseInt(candDetailMatch[1], 10);
+    const candidate = await env.DB.prepare('SELECT * FROM candidates WHERE id = ?').bind(candidateId).first();
+    if (!candidate) return json({ error: 'Không tìm thấy ứng viên' }, 404);
+    if (!fullAccess && !sameDepartment(candidate.department, me.department)) {
+      return json({ error: 'Không có quyền xem hồ sơ ứng viên phòng ban khác' }, 403);
+    }
+
+    // Duplicate detection by normalized phone or email
+    const cleanPhone = String(candidate.phone || '').replace(/\D/g, '');
+    const cleanEmail = String(candidate.email || '').trim().toLowerCase();
+    const { results: allCands } = await env.DB.prepare(
+      'SELECT id, application_code, name, position, department, stage, apply_date, phone, email, notes FROM candidates WHERE id != ? ORDER BY id DESC LIMIT 200'
+    ).bind(candidateId).all().catch(() => ({ results: [] }));
+    const duplicates = (allCands || []).filter(other => {
+      const oPhone = String(other.phone || '').replace(/\D/g, '');
+      const oEmail = String(other.email || '').trim().toLowerCase();
+      return (cleanPhone && cleanPhone.length >= 8 && oPhone === cleanPhone) ||
+             (cleanEmail && oEmail === cleanEmail);
+    });
+
+    const { results: emailLogs } = await env.DB.prepare(
+      'SELECT * FROM recruitment_delivery_logs WHERE candidate_id = ? OR (application_code != \'\' AND application_code = ?) ORDER BY id DESC LIMIT 30'
+    ).bind(candidateId, candidate.application_code || '').all().catch(() => ({ results: [] }));
+
+    const { results: interviewers } = await env.DB.prepare(
+      "SELECT id, full_name, email, department, position, role FROM users WHERE is_active = 1 ORDER BY full_name ASC LIMIT 100"
+    ).all().catch(() => ({ results: [] }));
+
+    return json({
+      candidate,
+      duplicates,
+      email_logs: emailLogs || [],
+      interviewers: interviewers || [],
+    });
+  }
+
+  // ── PREVIEW STAGE EMAIL BEFORE SENDING (Anti-Misclick Popup) ──
+  const candPreviewMatch = path.match(/^\/api\/candidates\/(\d+)\/preview-email$/);
+  if (candPreviewMatch && request.method === 'POST') {
+    const candidateId = parseInt(candPreviewMatch[1], 10);
+    const candidate = await env.DB.prepare('SELECT * FROM candidates WHERE id = ?').bind(candidateId).first();
+    if (!candidate) return json({ error: 'Không tìm thấy ứng viên' }, 404);
+    if (!fullAccess && !sameDepartment(candidate.department, me.department)) {
+      return json({ error: 'Không có quyền thao tác với ứng viên phòng ban khác' }, 403);
+    }
+    const b = await request.json().catch(() => ({}));
+    const mergedCandidate = { ...candidate, ...(b.overrides || {}) };
+    const preview = await previewStageEmail(env, mergedCandidate, b.stage || candidate.stage);
+    return json({ ok: true, preview });
+  }
+
+  // ── ONE-CLICK ONBOARDING: CONVERT HIRED CANDIDATE -> EMPLOYEE ACCOUNT ──
+  const candOnboardMatch = path.match(/^\/api\/candidates\/(\d+)\/onboard$/);
+  if (candOnboardMatch && request.method === 'POST') {
+    if (!fullAccess) {
+      return json({ error: 'Chỉ Admin / HCNS / Ban Giám Đốc mới có quyền chuyển ứng viên sang Nhận việc (Onboarding)' }, 403);
+    }
+    const candidateId = parseInt(candOnboardMatch[1], 10);
+    const candidate = await env.DB.prepare('SELECT * FROM candidates WHERE id = ?').bind(candidateId).first();
+    if (!candidate) return json({ error: 'Không tìm thấy ứng viên' }, 404);
+
+    const b = await request.json().catch(() => ({}));
+    const candEmail = String(b.email || candidate.email || '').trim().toLowerCase();
+    const existingUser = candEmail
+      ? await env.DB.prepare('SELECT id, employee_code, full_name, email FROM users WHERE lower(email) = ? LIMIT 1')
+          .bind(candEmail).first().catch(() => null)
+      : null;
+
+    if (existingUser) {
+      return json({
+        ok: true,
+        already_exists: true,
+        user: existingUser,
+        message: `Nhân viên ${existingUser.full_name} (${existingUser.employee_code}) đã có tài khoản trong hệ thống.`,
+      });
+    }
+
+    const yr = String(new Date().getFullYear()).slice(-2);
+    const empCode = `NV${yr}${String(candidate.id).padStart(4, '0')}`;
+    const fullName = String(b.full_name || candidate.name || 'Nhân viên mới').trim();
+    const initials = fullName.split(/\s+/).filter(Boolean).map(w => w[0]).slice(-2).join('').toUpperCase() || 'NV';
+    const randBytes = new Uint8Array(6);
+    crypto.getRandomValues(randBytes);
+    const tempCode = Array.from(randBytes).map(x => 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'[x % 55]).join('');
+    const initialCredential = String(env?.DEFAULT_USER_PASSWORD || `Nv@${tempCode}9`);
+    const pwHash = await hashPassword(initialCredential);
+    const dept = String(b.department || candidate.department || 'Phòng Marketing').trim();
+    const position = String(b.position || candidate.position || 'Nhân viên').trim();
+    const phone = String(b.phone || candidate.phone || '').trim();
+    const hireDate = String(b.hire_date || candidate.offer_start_date || new Date().toISOString().slice(0, 10)).trim();
+
+    const insUser = await env.DB.prepare(`
+      INSERT INTO users (
+        employee_code, full_name, email, password_hash, role, department, position,
+        avatar_color, avatar_initials, phone, is_active, lifecycle_status, hire_date, must_change_password
+      ) VALUES (?, ?, ?, ?, 'employee', ?, ?, '#EE4D2D', ?, ?, 1, 'Chờ tiếp nhận', ?, 1)
+    `).bind(empCode, fullName, candEmail || `${empCode.toLowerCase()}@pending.local`, pwHash, dept, position, initials, phone, hireDate).run();
+
+    const newUserId = insUser.meta.last_row_id;
+    await env.DB.prepare("UPDATE candidates SET stage = 'hired' WHERE id = ?").bind(candidate.id).run();
+
+    await recordAuditEvent(env, {
+      actor_id: me.id,
+      actor_name: me.full_name,
+      actor_role: me.role,
+      action: 'recruitment.candidate.onboard',
+      module: 'recruitment',
+      entity_type: 'user',
+      entity_id: String(newUserId),
+      summary: `Chuyển ứng viên ${fullName} (${candidate.application_code || '#' + candidate.id}) sang Nhân viên mới ${empCode}`,
+      metadata: { candidate_id: candidate.id, employee_code: empCode, department: dept, position },
+    }).catch(() => {});
+
+    if (typeof broadcastAppEvent === 'function') {
+      await broadcastAppEvent(env, { type: 'recruitment:updated', candidate_id: candidate.id }).catch(() => {});
+      await broadcastAppEvent(env, { type: 'users:updated', user_id: newUserId }).catch(() => {});
+    }
+
+    return json({
+      ok: true,
+      created: true,
+      user: {
+        id: newUserId,
+        employee_code: empCode,
+        full_name: fullName,
+        email: candEmail,
+        department: dept,
+        position,
+        temp_credential: initialCredential,
+      },
+      message: `Đã khởi tạo nhân viên ${fullName} (${empCode}). Mật khẩu tạm lần đầu: ${initialCredential} (bắt buộc đổi ngay khi đăng nhập).`,
+    }, 201);
   }
 
   // ── CANDIDATE CV DOWNLOAD / UPLOAD ───────────────────────────────────────
