@@ -921,10 +921,17 @@ export async function dispatchRecruitmentEvent(env, {
   };
 }
 
+function normalizeRealApiKey(raw) {
+  const k = String(raw || '').trim();
+  if (!k) return '';
+  if (/^(YOUR_|REPLACE_|CHANGE_|EXAMPLE|PLACEHOLDER|DUMMY|TEST_KEY)/i.test(k)) return '';
+  return k;
+}
+
 /**
- * Scores a candidate against the target job opening using Google Gemini API.
- * Always persists either the AI evaluation or the exact diagnostic error into D1
- * so the UI never stays stuck on "Chờ Gemini chấm" without telling HR what to fix.
+ * Scores a candidate against the target job opening using Google Gemini API
+ * (supports both AI Studio `AIza...` and Vertex AI Express `AQ....` keys)
+ * with automatic fallback to Cloudflare Workers AI (`env.AI`) when Gemini is unconfigured or unavailable.
  */
 export async function scoreCandidateWithGemini(env, candidate, jobOpening = null, fetchImpl = fetch) {
   await ensureRecruitmentSchema(env);
@@ -933,9 +940,11 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
   }
 
   const settings = await getAutomationSettings(env);
-  const apiKey = String(settings.gemini_api_key || env?.GEMINI_API_KEY || env?.GOOGLE_API_KEY || '').trim();
+  const apiKey = normalizeRealApiKey(settings.gemini_api_key)
+    || normalizeRealApiKey(env?.GEMINI_API_KEY)
+    || normalizeRealApiKey(env?.GOOGLE_API_KEY);
   const persistError = async (msg) => {
-    const cleanMsg = String(msg || 'Lỗi không xác định khi gọi Gemini AI').slice(0, 400);
+    const cleanMsg = String(msg || 'Lỗi không xác định khi gọi AI').slice(0, 400);
     try {
       await env.DB.prepare(
         "UPDATE candidates SET ai_score_status = 'error', ai_score_error = ?, ai_scored_at = datetime('now','localtime') WHERE id = ?"
@@ -943,10 +952,6 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     } catch (_) {}
     return { ok: false, ai_score_status: 'error', ai_score_error: cleanMsg, error: cleanMsg };
   };
-
-  if (!apiKey) {
-    return persistError('Chưa cấu hình GEMINI_API_KEY trên Worker (vui lòng nhập khóa Gemini API ở tab Tự động hóa Gmail & n8n)');
-  }
 
   let job = jobOpening;
   if (!job && candidate.job_opening_id) {
@@ -982,59 +987,97 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     openJobs.length ? `Các vị trí khác đang mở: ${openJobs.map(j => `${j.title} (${j.salary_range})`).join('; ')}` : '',
   ].filter(Boolean).join('\n');
 
-  const candidateModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest'];
   let lastError = '';
   let parsed = null;
   let usedModel = '';
 
-  for (const model of candidateModels) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const res = await fetchImpl(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens: 512,
-            responseMimeType: 'application/json',
-          },
-        }),
-        signal: AbortSignal.timeout(15000),
-      });
+  // 1. Primary: Google Gemini (supports both AI Studio AIza... and Vertex Express AQ.... keys)
+  if (apiKey) {
+    const isVertexExpress = apiKey.startsWith('AQ.');
+    const candidateModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest'];
+    for (const model of candidateModels) {
+      try {
+        const url = isVertexExpress
+          ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`
+          : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const res = await fetchImpl(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.2,
+              maxOutputTokens: 512,
+              responseMimeType: 'application/json',
+            },
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
 
-      const rawText = await res.text();
-      if (!res.ok) {
-        let apiMsg = rawText.slice(0, 220);
-        try {
-          const errJson = JSON.parse(rawText);
-          apiMsg = errJson?.error?.message || apiMsg;
-        } catch (_) {}
-        lastError = `Gemini HTTP ${res.status} (${model}): ${apiMsg}`;
-        // If API key is invalid or quota exhausted, stop retrying other models with the same bad key
-        if (res.status === 400 || res.status === 401 || res.status === 403) break;
-        continue;
-      }
+        const rawText = await res.text();
+        if (!res.ok) {
+          let apiMsg = rawText.slice(0, 220);
+          try {
+            const errJson = JSON.parse(rawText);
+            apiMsg = errJson?.error?.message || apiMsg;
+          } catch (_) {}
+          lastError = `Gemini HTTP ${res.status} (${model}): ${apiMsg}`;
+          if (res.status === 400 || res.status === 401 || res.status === 403) break;
+          continue;
+        }
 
-      const data = JSON.parse(rawText);
-      const textOut = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim() || '';
-      if (!textOut) {
-        lastError = `Gemini (${model}) trả về nội dung rỗng`;
-        continue;
+        const data = JSON.parse(rawText);
+        const textOut = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim() || '';
+        if (!textOut) {
+          lastError = `Gemini (${model}) trả về nội dung rỗng`;
+          continue;
+        }
+        const cleaned = textOut.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+        const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+        parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
+        usedModel = model;
+        break;
+      } catch (err) {
+        lastError = `Lỗi gọi Gemini (${model}): ${err?.name === 'TimeoutError' ? 'Quá thời gian chờ 15 giây' : (err?.message || String(err))}`;
       }
-      const cleaned = textOut.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-      const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-      parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
-      usedModel = model;
-      break;
-    } catch (err) {
-      lastError = `Lỗi gọi Gemini (${model}): ${err?.name === 'TimeoutError' ? 'Quá thời gian chờ 15 giây' : (err?.message || String(err))}`;
+    }
+  } else {
+    lastError = 'Chưa cấu hình GEMINI_API_KEY hợp lệ (đang là giá trị mẫu hoặc để trống)';
+  }
+
+  // 2. Fallback: Cloudflare Workers AI (built-in edge LLM — zero external key required)
+  if (!parsed && env?.AI && typeof env.AI.run === 'function') {
+    const cfModels = [
+      '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+      '@cf/meta/llama-3.1-8b-instruct-fp8',
+      '@cf/meta/llama-3.2-3b-instruct',
+    ];
+    for (const cfModel of cfModels) {
+      try {
+        const cfRes = await env.AI.run(cfModel, {
+          messages: [
+            { role: 'system', content: 'You are a Vietnamese HR ATS evaluator. Return ONLY valid JSON matching the requested schema, no extra text.' },
+            { role: 'user', content: prompt },
+          ],
+          temperature: 0.2,
+          max_tokens: 512,
+        });
+        const cfText = String(typeof cfRes === 'string' ? cfRes : (cfRes?.response || '')).trim();
+        if (!cfText) continue;
+        const cleaned = cfText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+        const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+        if (!jsonMatch) continue;
+        parsed = JSON.parse(jsonMatch[0]);
+        usedModel = cfModel.replace('@cf/', 'cf/');
+        break;
+      } catch (cfErr) {
+        lastError = `${lastError ? lastError + ' | ' : ''}Cloudflare AI (${cfModel}): ${cfErr?.message || String(cfErr)}`;
+      }
     }
   }
 
   if (!parsed) {
-    return persistError(lastError || 'Không thể kết nối Gemini AI để chấm hồ sơ');
+    return persistError(lastError || 'Chưa cấu hình GEMINI_API_KEY hợp lệ — vui lòng nhập khóa Gemini API ở tab Tự động hóa Gmail & n8n');
   }
 
   const fitScore = Math.max(0, Math.min(100, Math.round(Number(parsed.fit_score ?? parsed.score ?? 0))));
