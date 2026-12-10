@@ -611,111 +611,262 @@ export async function renderRecruitment(el, me) {
 
 function openCandidateForm(cand, me, canManageAll, onSaved) {
   const isEdit = Boolean(cand);
-  openModal(isEdit ? `Xử lý hồ sơ — ${esc(cand.name)}` : 'Thêm ứng viên mới', `
-    <form id="cand-modal-form" style="display:flex;flex-direction:column;gap:12px;">
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div>
-          <label class="field-label">Họ và tên *</label>
-          <input id="cf-name" class="input" required value="${esc(cand?.name || '')}" style="width:100%;"/>
-        </div>
-        <div>
-          <label class="field-label">Vị trí ứng tuyển *</label>
-          <input id="cf-pos" class="input" required value="${esc(cand?.position || '')}" style="width:100%;"/>
-        </div>
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div>
-          <label class="field-label">Email</label>
-          <input id="cf-email" class="input" type="email" value="${esc(cand?.email || '')}" style="width:100%;"/>
-        </div>
-        <div>
-          <label class="field-label">Số điện thoại / Zalo</label>
-          <input id="cf-phone" class="input" value="${esc(cand?.phone || '')}" style="width:100%;"/>
-        </div>
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div>
-          <label class="field-label">Phòng ban</label>
-          <select id="cf-dept" class="input" style="width:100%;" ${!canManageAll ? 'disabled' : ''}>
-            ${DEPT_LIST.map(d => `<option value="${esc(d)}" ${(cand?.department || me.department) === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}
-          </select>
-        </div>
-        <div>
-          <label class="field-label">Giai đoạn tuyển dụng</label>
-          <select id="cf-stage" class="input" style="width:100%;">
-            ${STAGES.map(s => `<option value="${s.key}" ${(cand?.stage || 'received') === s.key ? 'selected' : ''}>${s.label}</option>`).join('')}
-          </select>
-        </div>
-      </div>
-      <div id="cf-interview-box" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px;border-radius:10px;background:#FFF7F5;border:1px solid #FED7AA;">
-        <div>
-          <label class="field-label" id="cf-interview-label">Lịch phỏng vấn <span id="cf-interview-req" style="color:#DC2626;display:none;">*</span></label>
-          <input id="cf-interview" class="input" placeholder="VD: 09:30 Thứ 5, 18/12/2026" value="${esc(cand?.interview_at || '')}" style="width:100%;"/>
-        </div>
-        <div>
-          <label class="field-label">Địa điểm / Link Google Meet</label>
-          <input id="cf-interview-loc" class="input" placeholder="VD: Văn phòng HCM hoặc link Meet" value="${esc(cand?.interview_location || '')}" style="width:100%;"/>
-        </div>
-      </div>
-      <div id="cf-offer-box" style="display:none;flex-direction:column;gap:10px;padding:12px;border-radius:10px;background:#F0FDF4;border:1px solid #BBF7D0;">
-        <div style="font-size:12.5px;font-weight:700;color:#166534;">Thông tin Thư mời nhận việc (Offer Letter — sẽ tạo file đính kèm Gmail)</div>
+
+  if (!isEdit) {
+    // Mode thêm ứng viên mới thủ công
+    openModal('Thêm ứng viên mới', `
+      <form id="cand-modal-form" style="display:flex;flex-direction:column;gap:12px;">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <div>
-            <label class="field-label">Ngày dự kiến nhận việc</label>
-            <input id="cf-offer-start" class="input" placeholder="VD: 05/01/2027" value="${esc(cand?.offer_start_date || '')}" style="width:100%;"/>
+            <label class="field-label">Họ và tên *</label>
+            <input id="cf-name" class="input" required style="width:100%;"/>
           </div>
           <div>
-            <label class="field-label">Mức lương đề xuất (Gross/Net)</label>
-            <input id="cf-offer-salary" class="input" placeholder="VD: 18.000.000 VNĐ (Gross)" value="${esc(cand?.offer_salary || cand?.expected_salary || '')}" style="width:100%;"/>
-          </div>
-          <div>
-            <label class="field-label">Thời gian thử việc</label>
-            <input id="cf-offer-probation" class="input" placeholder="VD: 02 tháng (85% lương)" value="${esc(cand?.offer_probation || '02 tháng (85% lương chính thức)')}" style="width:100%;"/>
-          </div>
-          <div>
-            <label class="field-label">Hạn xác nhận Offer</label>
-            <input id="cf-offer-deadline" class="input" placeholder="VD: 17h00 ngày 15/12/2026" value="${esc(cand?.offer_deadline || '')}" style="width:100%;"/>
+            <label class="field-label">Vị trí ứng tuyển *</label>
+            <input id="cf-pos" class="input" required style="width:100%;"/>
           </div>
         </div>
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div>
-          <label class="field-label">Nguồn ứng tuyển</label>
-          <select id="cf-source" class="input" style="width:100%;">
-            ${SOURCES.map(s => `<option value="${esc(s)}" ${(cand?.source || 'Trang tuyển dụng NetViet') === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
-          </select>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label class="field-label">Email</label>
+            <input id="cf-email" class="input" type="email" style="width:100%;"/>
+          </div>
+          <div>
+            <label class="field-label">Số điện thoại / Zalo</label>
+            <input id="cf-phone" class="input" style="width:100%;"/>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label class="field-label">Phòng ban</label>
+            <select id="cf-dept" class="input" style="width:100%;" ${!canManageAll ? 'disabled' : ''}>
+              ${DEPT_LIST.map(d => `<option value="${esc(d)}" ${me.department === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Nguồn ứng tuyển</label>
+            <select id="cf-source" class="input" style="width:100%;">
+              ${SOURCES.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}
+            </select>
+          </div>
         </div>
         <div>
           <label class="field-label">Link CV / Portfolio</label>
-          <input id="cf-cv" class="input" type="url" value="${esc(cand?.cv_url || '')}" placeholder="https://..." style="width:100%;"/>
+          <input id="cf-cv" class="input" type="url" placeholder="https://..." style="width:100%;"/>
+        </div>
+        <div>
+          <label class="field-label">Ghi chú nội bộ HCNS <span style="font-weight:400;color:#64748B;">(KHÔNG gửi cho ứng viên)</span></label>
+          <textarea id="cf-notes" class="input" rows="2" style="width:100%;"></textarea>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+          <input id="cf-send-email" type="checkbox" checked/>
+          Tự động gửi Gmail xác nhận tiếp nhận hồ sơ ngay
+        </label>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+          <button type="button" class="btn-secondary btn-sm" id="cf-cancel">Hủy</button>
+          <button type="submit" class="btn-primary btn-sm">Tạo hồ sơ</button>
+        </div>
+      </form>
+    `);
+    document.getElementById('cf-cancel')?.addEventListener('click', closeModal);
+    document.getElementById('cand-modal-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await api.createCandidate({
+          name: document.getElementById('cf-name').value.trim(),
+          position: document.getElementById('cf-pos').value.trim(),
+          email: document.getElementById('cf-email').value.trim(),
+          phone: document.getElementById('cf-phone').value.trim(),
+          department: document.getElementById('cf-dept').value,
+          stage: 'received',
+          source: document.getElementById('cf-source').value,
+          cv_url: document.getElementById('cf-cv').value.trim(),
+          notes: document.getElementById('cf-notes').value.trim(),
+          send_auto_email: document.getElementById('cf-send-email').checked,
+        });
+        toast('Đã thêm ứng viên mới', 'success');
+        closeModal();
+        onSaved?.();
+      } catch (err) {
+        toast(err.message || 'Lỗi tạo hồ sơ', 'error');
+      }
+    });
+    return;
+  }
+
+  // Mode Xử lý hồ sơ (Summary dạng text + Combo box Trạng thái + Follow-up box theo từng case)
+  const appCode = cand.application_code || `APP-${cand.id}`;
+  openModal(`Xử lý hồ sơ — ${esc(cand.name)}`, `
+    <form id="cand-modal-form" style="display:flex;flex-direction:column;gap:14px;">
+      <!-- 1. Thông tin ứng viên dạng text gọn gàng -->
+      <div style="padding:14px 16px;border-radius:12px;background:#F8FAFC;border:1px solid #E2E8F0;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px;">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong style="font-size:15px;color:#0F172A;">${esc(cand.name)}</strong>
+              <span style="font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:#FFF3F0;color:#EE4D2D;">${esc(appCode)}</span>
+            </div>
+            <div style="font-size:13px;color:#334155;margin-top:3px;">
+              <strong>${esc(cand.position || '—')}</strong> · <span>${esc(cand.department || '—')}</span>
+            </div>
+          </div>
+          <button type="button" id="btn-toggle-edit-info" class="btn-secondary btn-sm" style="font-size:12px;padding:4px 10px;">Sửa thông tin</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;font-size:12.5px;color:#475569;">
+          ${cand.email ? `<span>Email: <strong>${esc(cand.email)}</strong></span>` : ''}
+          ${cand.phone ? `<span>SĐT/Zalo: <strong>${esc(cand.phone)}</strong></span>` : ''}
+          <span>Nguồn: <strong>${esc(cand.source || 'Trang tuyển dụng NetViet')}</strong></span>
+          ${cand.cv_url ? `<a href="${esc(cand.cv_url)}" target="_blank" rel="noopener" style="color:#EE4D2D;font-weight:600;text-decoration:none;">Xem CV &rarr;</a>` : ''}
         </div>
       </div>
-      <div>
-        <label class="field-label">Ghi chú nội bộ HCNS <span style="font-weight:400;color:#64748B;">(chỉ lưu nội bộ — KHÔNG gửi cho ứng viên)</span></label>
-        <textarea id="cf-notes" class="input" rows="3" style="width:100%;">${esc(cand?.notes || '')}</textarea>
+
+      <!-- Optional collapsible edit info panel -->
+      <div id="cf-edit-info-panel" style="display:none;flex-direction:column;gap:10px;padding:12px;border-radius:10px;border:1px dashed #CBD5E1;background:#FFFFFF;">
+        <div style="font-size:12px;font-weight:700;color:#475569;">Chỉnh sửa thông tin gốc của ứng viên</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label class="field-label">Họ và tên *</label>
+            <input id="cf-name" class="input" required value="${esc(cand.name || '')}" style="width:100%;"/>
+          </div>
+          <div>
+            <label class="field-label">Vị trí ứng tuyển *</label>
+            <input id="cf-pos" class="input" required value="${esc(cand.position || '')}" style="width:100%;"/>
+          </div>
+          <div>
+            <label class="field-label">Email</label>
+            <input id="cf-email" class="input" type="email" value="${esc(cand.email || '')}" style="width:100%;"/>
+          </div>
+          <div>
+            <label class="field-label">Số điện thoại / Zalo</label>
+            <input id="cf-phone" class="input" value="${esc(cand.phone || '')}" style="width:100%;"/>
+          </div>
+          <div>
+            <label class="field-label">Phòng ban</label>
+            <select id="cf-dept" class="input" style="width:100%;" ${!canManageAll ? 'disabled' : ''}>
+              ${DEPT_LIST.map(d => `<option value="${esc(d)}" ${(cand.department || me.department) === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Nguồn ứng tuyển</label>
+            <select id="cf-source" class="input" style="width:100%;">
+              ${SOURCES.map(s => `<option value="${esc(s)}" ${(cand.source || 'Trang tuyển dụng NetViet') === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="field-label">Link CV / Portfolio</label>
+          <input id="cf-cv" class="input" type="url" value="${esc(cand.cv_url || '')}" placeholder="https://..." style="width:100%;"/>
+        </div>
       </div>
-      <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+
+      <!-- 2. Combo box Trạng thái ứng tuyển -->
+      <div>
+        <label class="field-label" style="font-size:13px;font-weight:700;color:#0F172A;">Trạng thái ứng tuyển</label>
+        <select id="cf-stage" class="input" style="width:100%;font-weight:600;">
+          ${STAGES.map(s => `<option value="${s.key}" ${(cand.stage || 'received') === s.key ? 'selected' : ''}>${s.label}</option>`).join('')}
+        </select>
+      </div>
+
+      <!-- 3A. Follow-up box: Phỏng vấn vòng 1 / vòng 2 -->
+      <div id="cf-case-interview" style="display:none;flex-direction:column;gap:10px;padding:12px 14px;border-radius:10px;background:#FFF7F5;border:1px solid #FED7AA;">
+        <div style="font-size:12.5px;font-weight:700;color:#C2410C;">Lịch hẹn phỏng vấn (sẽ đưa vào Thư mời phỏng vấn gửi ứng viên)</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label class="field-label">Ngày giờ phỏng vấn <span style="color:#DC2626;">*</span></label>
+            <input id="cf-interview" class="input" placeholder="VD: 09:30 Thứ 5, 18/12/2026" value="${esc(cand.interview_at || '')}" style="width:100%;"/>
+          </div>
+          <div>
+            <label class="field-label">Địa điểm / Link Google Meet</label>
+            <input id="cf-interview-loc" class="input" placeholder="VD: Văn phòng HCM hoặc link Meet" value="${esc(cand.interview_location || '')}" style="width:100%;"/>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3B. Follow-up box: Đề xuất (Offer Letter) -->
+      <div id="cf-case-offer" style="display:none;flex-direction:column;gap:10px;padding:12px 14px;border-radius:10px;background:#F0FDF4;border:1px solid #BBF7D0;">
+        <div style="font-size:12.5px;font-weight:700;color:#166534;">Thông tin Thư mời nhận việc (Offer Letter — tự động tạo file đính kèm Gmail)</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label class="field-label">Ngày dự kiến nhận việc</label>
+            <input id="cf-offer-start" class="input" placeholder="VD: 05/01/2027" value="${esc(cand.offer_start_date || '')}" style="width:100%;"/>
+          </div>
+          <div>
+            <label class="field-label">Mức lương đề xuất (Gross/Net)</label>
+            <input id="cf-offer-salary" class="input" placeholder="VD: 18.000.000 VNĐ (Gross)" value="${esc(cand.offer_salary || cand.expected_salary || '')}" style="width:100%;"/>
+          </div>
+          <div>
+            <label class="field-label">Thời gian thử việc</label>
+            <input id="cf-offer-probation" class="input" placeholder="VD: 02 tháng (85% lương)" value="${esc(cand.offer_probation || '02 tháng (85% lương chính thức)')}" style="width:100%;"/>
+          </div>
+          <div>
+            <label class="field-label">Hạn xác nhận Offer</label>
+            <input id="cf-offer-deadline" class="input" placeholder="VD: 17h00 ngày 15/12/2026" value="${esc(cand.offer_deadline || '')}" style="width:100%;"/>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3C. Follow-up box: Đã tuyển -->
+      <div id="cf-case-hired" style="display:none;padding:12px 14px;border-radius:10px;background:#EFF6FF;border:1px solid #BFDBFE;font-size:12.5px;color:#1E40AF;">
+        <strong>Chúc mừng tuyển dụng thành công!</strong> Sau khi lưu, bạn có thể sang mục <strong>Nhân viên</strong> để khởi tạo tài khoản onboarding cho ứng viên này.
+      </div>
+
+      <!-- 3D. Follow-up box: Từ chối -->
+      <div id="cf-case-rejected" style="display:none;padding:12px 14px;border-radius:10px;background:#FEF2F2;border:1px solid #FECACA;font-size:12.5px;color:#991B1B;">
+        Hệ thống sẽ gửi <strong>Thư cảm ơn &amp; phản hồi lịch sự</strong> (hoàn toàn <strong>không</strong> kèm ghi chú nội bộ HCNS).
+      </div>
+
+      <!-- 4. Ghi chú nội bộ HCNS -->
+      <div>
+        <label class="field-label" id="cf-notes-label">Ghi chú nội bộ HCNS <span style="font-weight:400;color:#64748B;">(chỉ lưu nội bộ — KHÔNG gửi cho ứng viên)</span></label>
+        <textarea id="cf-notes" class="input" rows="3" placeholder="Nhập nhận xét phỏng vấn hoặc ghi chú nội bộ..." style="width:100%;">${esc(cand.notes || '')}</textarea>
+      </div>
+
+      <label id="cf-send-email-wrap" style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
         <input id="cf-send-email" type="checkbox" checked/>
-        ${isEdit ? 'Tự động gửi Gmail thông báo nếu đổi sang Mời PV / Offer / Từ chối' : 'Tự động gửi Gmail xác nhận tiếp nhận hồ sơ ngay'}
+        <span id="cf-send-email-text">Tự động gửi Gmail thông báo khi chuyển trạng thái</span>
       </label>
+
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
         <button type="button" class="btn-secondary btn-sm" id="cf-cancel">Hủy</button>
-        <button type="submit" class="btn-primary btn-sm">${isEdit ? 'Lưu thay đổi' : 'Tạo hồ sơ'}</button>
+        <button type="submit" class="btn-primary btn-sm">Lưu thay đổi</button>
       </div>
     </form>
   `);
 
   const stageEl = document.getElementById('cf-stage');
   const interviewInput = document.getElementById('cf-interview');
-  const interviewReq = document.getElementById('cf-interview-req');
-  const offerBox = document.getElementById('cf-offer-box');
+  const caseInterview = document.getElementById('cf-case-interview');
+  const caseOffer = document.getElementById('cf-case-offer');
+  const caseHired = document.getElementById('cf-case-hired');
+  const caseRejected = document.getElementById('cf-case-rejected');
+  const sendEmailWrap = document.getElementById('cf-send-email-wrap');
+  const sendEmailText = document.getElementById('cf-send-email-text');
+
+  document.getElementById('btn-toggle-edit-info')?.addEventListener('click', () => {
+    const panel = document.getElementById('cf-edit-info-panel');
+    if (panel) panel.style.display = panel.style.display === 'none' ? 'flex' : 'none';
+  });
 
   function syncStageFields() {
     const st = stageEl?.value || '';
-    const needInterview = st === 'interview1' || st === 'interview2';
-    if (interviewInput) interviewInput.required = needInterview;
-    if (interviewReq) interviewReq.style.display = needInterview ? 'inline' : 'none';
-    if (offerBox) offerBox.style.display = st === 'offer' ? 'flex' : 'none';
+    const isInterview = st === 'interview1' || st === 'interview2';
+    const isOffer = st === 'offer';
+    const isHired = st === 'hired';
+    const isRejected = st === 'rejected';
+
+    if (caseInterview) caseInterview.style.display = isInterview ? 'flex' : 'none';
+    if (caseOffer) caseOffer.style.display = isOffer ? 'flex' : 'none';
+    if (caseHired) caseHired.style.display = isHired ? 'block' : 'none';
+    if (caseRejected) caseRejected.style.display = isRejected ? 'block' : 'none';
+    if (interviewInput) interviewInput.required = isInterview;
+
+    const sendsEmail = isInterview || isOffer || isRejected;
+    if (sendEmailWrap) sendEmailWrap.style.display = sendsEmail ? 'flex' : 'none';
+    if (sendEmailText) {
+      if (isInterview) sendEmailText.textContent = 'Tự động gửi Gmail Thư mời phỏng vấn cho ứng viên';
+      else if (isOffer) sendEmailText.textContent = 'Tự động gửi Gmail + Đính kèm file Thư mời nhận việc (Offer Letter)';
+      else if (isRejected) sendEmailText.textContent = 'Tự động gửi Gmail Thư cảm ơn (từ chối lịch sự)';
+    }
   }
   stageEl?.addEventListener('change', syncStageFields);
   syncStageFields();
@@ -746,18 +897,11 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
       source: document.getElementById('cf-source').value,
       cv_url: document.getElementById('cf-cv').value.trim(),
       notes: document.getElementById('cf-notes').value.trim(),
+      send_stage_email: document.getElementById('cf-send-email').checked,
     };
-    const sendMail = document.getElementById('cf-send-email').checked;
     try {
-      if (isEdit) {
-        payload.send_stage_email = sendMail;
-        const r = await api.updateCandidate(cand.id, payload);
-        toast(r.email_result?.ok ? 'Đã cập nhật hồ sơ & gửi Gmail tự động!' : 'Đã cập nhật hồ sơ ứng viên', 'success');
-      } else {
-        payload.send_auto_email = sendMail;
-        await api.createCandidate(payload);
-        toast('Đã thêm ứng viên mới', 'success');
-      }
+      const r = await api.updateCandidate(cand.id, payload);
+      toast(r.email_result?.ok ? 'Đã cập nhật hồ sơ & gửi Gmail tự động!' : 'Đã cập nhật hồ sơ ứng viên', 'success');
       closeModal();
       onSaved?.();
     } catch (err) {
