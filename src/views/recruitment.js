@@ -10,6 +10,7 @@ import {
   sortVietnameseNames, fmtDate,
 } from '../utils.js?v=20261209-recruitment-v1';
 import { icon } from '../icons.js';
+import { openCandidateDrawer } from './recruitment-drawer.js?v=20261210-drawer-v2';
 
 const STAGES = [
   { key: 'received',   label: 'Mới tiếp nhận', color: '#64748B', bg: '#F1F5F9' },
@@ -353,7 +354,7 @@ export async function renderRecruitment(el, me) {
       listEl.querySelectorAll('.btn-edit-cand').forEach(btn => {
         btn.addEventListener('click', () => {
           const cand = allCandidates.find(x => Number(x.id) === Number(btn.dataset.id));
-          if (cand) openCandidateForm(cand, me, canManageAll, () => { allCandidates = []; loadCandidates(true); });
+          if (cand) openCandidateDrawer(cand, me, canManageAll, () => { allCandidates = []; loadCandidates(true); });
         });
       });
 
