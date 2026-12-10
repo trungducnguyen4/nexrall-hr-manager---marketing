@@ -144,13 +144,17 @@ export function extractEmployeeLookupIntent(query, me) {
     return { type: 'lifecycle', subType: 'expiring', title: 'Danh sách nhân sự sắp hết hạn hợp đồng lao động' };
   }
 
-  // 4. Department Search
-  let deptMatch = q.match(/(?:phòng|bộ\s+phận)\s+([a-zA-ZÀ-ỹ0-9_\s]+?)\s+(?:có\s+(?:những\s+)?ai|gồm\s+(?:những\s+)?ai|có\s+mấy\s+người|danh\s+sách|nhân\s+sự|thành\s+viên)(?:\s*\?)?$/iu)
-    || q.match(/(?:danh\s+sách\s+(?:nhân\s+viên|nhân\s+sự)|những\s+ai|ai)\s+(?:ở|thuộc|làm\s+(?:ở|tại)|trong)\s+(?:phòng|bộ\s+phận)\s+([a-zA-ZÀ-ỹ0-9_\s]+)(?:\s*\?)?$/iu)
-    || q.match(/(?:nhân\s+sự|thành\s+viên|danh\s+sách)\s+(?:phòng|bộ\s+phận)\s+([a-zA-ZÀ-ỹ0-9_\s]+)(?:\s*\?)?$/iu);
+  // 4. Department & Company-Wide Directory Search
+  if (/(?:tổng\s+(?:số\s+)?(?:nhân\s+viên|nhân\s+sự)|công\s+ty\s+có\s+(?:bao\s+nhiêu|mấy)\s+(?:nhân\s+viên|nhân\s+sự|người)|danh\s+sách\s+toàn\s+bộ\s+(?:nhân\s+viên|nhân\s+sự)|tất\s+cả\s+(?:nhân\s+viên|nhân\s+sự))/iu.test(q)) {
+    return { type: 'company_roster', title: 'Tổng hợp danh sách nhân sự toàn công ty' };
+  }
+
+  let deptMatch = q.match(/(?:phòng|bộ\s+phận|team)\s+([a-zA-ZÀ-ỹ0-9_&\s]+?)\s+(?:có\s+(?:những\s+)?ai|gồm\s+(?:những\s+)?ai|có\s+(?:mấy|bao\s+nhiêu)\s+(?:người|nhân\s+viên|nhân\s+sự)|danh\s+sách|nhân\s+sự|nhân\s+viên|thành\s+viên)(?:\s*\?)?$/iu)
+    || q.match(/(?:danh\s+sách\s+(?:nhân\s+viên|nhân\s+sự)|liệt\s+kê\s+(?:nhân\s+viên|nhân\s+sự)|nhân\s+viên|nhân\s+sự|thành\s+viên|những\s+ai|ai)\s+(?:ở|thuộc|làm\s+(?:ở|tại|việc\s+(?:ở|tại))?|trong|của)\s+(?:phòng|bộ\s+phận|team)\s+([a-zA-ZÀ-ỹ0-9_&\s]+?)(?:\s+(?:gồm|có|là|hiện\s+tại|nào).*)?(?:\s*\?)?$/iu)
+    || q.match(/(?:nhân\s+sự|nhân\s+viên|thành\s+viên|danh\s+sách)\s+(?:phòng|bộ\s+phận|team)\s+([a-zA-ZÀ-ỹ0-9_&\s]+?)(?:\s*\?)?$/iu);
   if (deptMatch) {
-    const rawDept = deptMatch[1].trim();
-    if (rawDept.length >= 2 && !/^(?:công ty|hệ thống)$/iu.test(rawDept)) {
+    const rawDept = deptMatch[1].trim().replace(/[?.!,]+$/, '').trim();
+    if (rawDept.length >= 2 && !/^(?:công ty|hệ thống|nào|khác)$/iu.test(rawDept)) {
       return { type: 'department', departmentTarget: rawDept, title: `Danh sách nhân sự phòng ${rawDept}` };
     }
   }
