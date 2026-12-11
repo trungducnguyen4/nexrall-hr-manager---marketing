@@ -27,6 +27,12 @@ const DEFAULT_SETTINGS = {
   reply_to_email: '',
   auto_reply_enabled: 1,
   auto_stage_email_enabled: 1,
+  auto_screen_enabled: 1,
+  default_reject_current_students: 0,
+  default_min_hands_on_months: 0,
+  default_min_ai_fit_shortlist: 75,
+  default_max_ai_fit_auto_reject: 40,
+  default_auto_reject_delay_hours: 24,
   subject_applied: '[{{company_name}}] Xác nhận đã tiếp nhận hồ sơ ứng tuyển {{position}} ({{application_code}})',
   body_applied:
     'Chào **{{name}}**,\n\nCảm ơn bạn đã quan tâm và nộp hồ sơ ứng tuyển vị trí **{{position}}** ({{department}}) tại **{{company_name}}**.\n\n• **Mã hồ sơ:** {{application_code}}\n• **Trạng thái hiện tại:** Mới tiếp nhận\n\nBộ phận Tuyển dụng (HCNS) sẽ xem xét hồ sơ của bạn trong vòng **2–3 ngày làm việc** và liên hệ lại qua email hoặc số điện thoại này nếu phù hợp.\n\nTrân trọng,\n**{{sender_name}}**',
@@ -129,17 +135,48 @@ export async function ensureRecruitmentSchema(env) {
     "ALTER TABLE candidates ADD COLUMN cv_original_filename TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN cv_content_type TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN cv_byte_size INTEGER DEFAULT 0",
+    "ALTER TABLE candidates ADD COLUMN email_normalized TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN phone_normalized TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN education_status TEXT DEFAULT 'unknown'",
+    "ALTER TABLE candidates ADD COLUMN hands_on_months INTEGER DEFAULT NULL",
+    "ALTER TABLE candidates ADD COLUMN has_relevant_experience INTEGER DEFAULT NULL",
+    "ALTER TABLE candidates ADD COLUMN shortlist_status TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN disqualification_reasons TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN reject_scheduled_at TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN reject_sent_at TEXT DEFAULT ''",
+    "ALTER TABLE candidates ADD COLUMN manual_override_by INTEGER DEFAULT NULL",
   ];
   for (const sql of alterCols) {
     try { await env.DB.prepare(sql).run(); } catch (_) {}
   }
+  try { await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_candidates_email_norm ON candidates(email_normalized)').run(); } catch (_) {}
+  try { await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_candidates_phone_norm ON candidates(phone_normalized)').run(); } catch (_) {}
 
-  try {
-    await env.DB.prepare("ALTER TABLE recruitment_automation_settings ADD COLUMN inbound_api_key TEXT DEFAULT ''").run();
-  } catch (_) {}
-  try {
-    await env.DB.prepare("ALTER TABLE recruitment_automation_settings ADD COLUMN gemini_api_key TEXT DEFAULT ''").run();
-  } catch (_) {}
+  const jobAlterCols = [
+    'ALTER TABLE job_openings ADD COLUMN auto_screen_enabled INTEGER DEFAULT 1',
+    'ALTER TABLE job_openings ADD COLUMN reject_current_students INTEGER DEFAULT 0',
+    'ALTER TABLE job_openings ADD COLUMN min_hands_on_months INTEGER DEFAULT 0',
+    'ALTER TABLE job_openings ADD COLUMN min_ai_fit_shortlist INTEGER DEFAULT 75',
+    'ALTER TABLE job_openings ADD COLUMN max_ai_fit_auto_reject INTEGER DEFAULT 40',
+    'ALTER TABLE job_openings ADD COLUMN auto_reject_delay_hours INTEGER DEFAULT 24',
+  ];
+  for (const sql of jobAlterCols) {
+    try { await env.DB.prepare(sql).run(); } catch (_) {}
+  }
+
+  const settingsAlterCols = [
+    "ALTER TABLE recruitment_automation_settings ADD COLUMN inbound_api_key TEXT DEFAULT ''",
+    "ALTER TABLE recruitment_automation_settings ADD COLUMN gemini_api_key TEXT DEFAULT ''",
+    'ALTER TABLE recruitment_automation_settings ADD COLUMN auto_screen_enabled INTEGER DEFAULT 1',
+    'ALTER TABLE recruitment_automation_settings ADD COLUMN default_reject_current_students INTEGER DEFAULT 0',
+    'ALTER TABLE recruitment_automation_settings ADD COLUMN default_min_hands_on_months INTEGER DEFAULT 0',
+    'ALTER TABLE recruitment_automation_settings ADD COLUMN default_min_ai_fit_shortlist INTEGER DEFAULT 75',
+    'ALTER TABLE recruitment_automation_settings ADD COLUMN default_max_ai_fit_auto_reject INTEGER DEFAULT 40',
+    'ALTER TABLE recruitment_automation_settings ADD COLUMN default_auto_reject_delay_hours INTEGER DEFAULT 24',
+  ];
+  for (const sql of settingsAlterCols) {
+    try { await env.DB.prepare(sql).run(); } catch (_) {}
+  }
 
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS candidate_cv_files (
     candidate_id INTEGER PRIMARY KEY,
@@ -280,6 +317,262 @@ export function slugifyJobTitle(title) {
     .replace(/^-+|-+$/g, '')
     .slice(0, 64);
   return base || `job-${Date.now()}`;
+}
+
+export function normalizeEmail(email) {
+  return String(email || '').trim().toLowerCase();
+}
+
+export function normalizePhone(phone) {
+  let digits = String(phone || '').replace(/\D+/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('84') && digits.length >= 10 && digits.length <= 12) {
+    digits = '0' + digits.slice(2);
+  }
+  return digits;
+}
+
+/**
+ * Union-Find clustering for duplicate applicants sharing the same normalized email or phone.
+ * Groups clustered rows adjacent to each other (anchored at the newest/primary candidate in each cluster)
+ * and annotates each row with duplicate_group_key, duplicate_count, duplicate_match_type, is_primary_in_cluster.
+ */
+export function clusterDuplicateCandidates(candidates = []) {
+  if (!Array.isArray(candidates) || !candidates.length) return [];
+
+  const n = candidates.length;
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = (x) => {
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]];
+      x = parent[x];
+    }
+    return x;
+  };
+  const union = (a, b) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
+
+  const emails = new Array(n);
+  const phones = new Array(n);
+  const emailOwner = new Map();
+  const phoneOwner = new Map();
+
+  for (let i = 0; i < n; i++) {
+    const c = candidates[i];
+    const em = normalizeEmail(c.email_normalized || c.email);
+    const ph = normalizePhone(c.phone_normalized || c.phone);
+    emails[i] = em;
+    phones[i] = ph;
+    if (em) {
+      if (emailOwner.has(em)) union(emailOwner.get(em), i);
+      else emailOwner.set(em, i);
+    }
+    if (ph && ph.length >= 8) {
+      if (phoneOwner.has(ph)) union(phoneOwner.get(ph), i);
+      else phoneOwner.set(ph, i);
+    }
+  }
+
+  const groups = new Map();
+  for (let i = 0; i < n; i++) {
+    const root = find(i);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(i);
+  }
+
+  let clusterSeq = 0;
+  const clusterMeta = new Map();
+  for (const [root, indices] of groups.entries()) {
+    if (indices.length <= 1) continue;
+    clusterSeq += 1;
+    const emailCounts = new Map();
+    const phoneCounts = new Map();
+    for (const idx of indices) {
+      if (emails[idx]) emailCounts.set(emails[idx], (emailCounts.get(emails[idx]) || 0) + 1);
+      if (phones[idx] && phones[idx].length >= 8) phoneCounts.set(phones[idx], (phoneCounts.get(phones[idx]) || 0) + 1);
+    }
+    const hasEmailDup = Array.from(emailCounts.values()).some(v => v > 1);
+    const hasPhoneDup = Array.from(phoneCounts.values()).some(v => v > 1);
+    const matchType = hasEmailDup && hasPhoneDup ? 'both' : (hasEmailDup ? 'email' : 'phone');
+    clusterMeta.set(root, {
+      key: `dup-${clusterSeq}`,
+      count: indices.length,
+      matchType,
+      indices,
+    });
+  }
+
+  // Re-order so duplicate clusters are grouped together at the position of their first (newest) member
+  const emittedRoots = new Set();
+  const ordered = [];
+  for (let i = 0; i < n; i++) {
+    const root = find(i);
+    if (emittedRoots.has(root)) continue;
+    emittedRoots.add(root);
+    const meta = clusterMeta.get(root);
+    if (!meta) {
+      ordered.push({
+        ...candidates[i],
+        email_normalized: emails[i],
+        phone_normalized: phones[i],
+        duplicate_group_key: '',
+        duplicate_count: 1,
+        duplicate_match_type: 'none',
+        is_primary_in_cluster: true,
+      });
+    } else {
+      meta.indices.forEach((idx, pos) => {
+        ordered.push({
+          ...candidates[idx],
+          email_normalized: emails[idx],
+          phone_normalized: phones[idx],
+          duplicate_group_key: meta.key,
+          duplicate_count: meta.count,
+          duplicate_match_type: meta.matchType,
+          is_primary_in_cluster: pos === 0,
+        });
+      });
+    }
+  }
+  return ordered;
+}
+
+/**
+ * Evaluates automated shortlisting & disqualification rules for a candidate against
+ * job opening rules (with fallback to global recruitment automation defaults).
+ */
+export function evaluateCandidateShortlist(candidate, job = null, settings = null) {
+  const autoScreenEnabled = job?.auto_screen_enabled !== undefined && job?.auto_screen_enabled !== null
+    ? Number(job.auto_screen_enabled) === 1
+    : Number(settings?.auto_screen_enabled ?? 1) === 1;
+  const rejectStudents = job?.reject_current_students !== undefined && job?.reject_current_students !== null
+    ? Number(job.reject_current_students) === 1
+    : Number(settings?.default_reject_current_students ?? 0) === 1;
+  const minHandsOnMonths = job?.min_hands_on_months !== undefined && job?.min_hands_on_months !== null
+    ? Math.max(0, Number(job.min_hands_on_months) || 0)
+    : Math.max(0, Number(settings?.default_min_hands_on_months ?? 0) || 0);
+  const minAiShortlist = job?.min_ai_fit_shortlist !== undefined && job?.min_ai_fit_shortlist !== null
+    ? Number(job.min_ai_fit_shortlist)
+    : Number(settings?.default_min_ai_fit_shortlist ?? 75);
+  const maxAiAutoReject = job?.max_ai_fit_auto_reject !== undefined && job?.max_ai_fit_auto_reject !== null
+    ? Number(job.max_ai_fit_auto_reject)
+    : Number(settings?.default_max_ai_fit_auto_reject ?? 40);
+  const delayHours = job?.auto_reject_delay_hours !== undefined && job?.auto_reject_delay_hours !== null
+    ? Math.max(0, Number(job.auto_reject_delay_hours) || 0)
+    : Math.max(0, Number(settings?.default_auto_reject_delay_hours ?? 24) || 0);
+
+  if (!autoScreenEnabled) {
+    return {
+      shortlist_status: 'needs_review',
+      disqualification_reasons: [],
+      should_auto_reject: false,
+      reject_delay_hours: delayHours,
+    };
+  }
+
+  const reasons = [];
+  const edu = String(candidate?.education_status || 'unknown').toLowerCase();
+  const hasHandsOnVal = candidate?.hands_on_months !== null && candidate?.hands_on_months !== undefined && candidate?.hands_on_months !== '';
+  const handsOnMonths = hasHandsOnVal ? Number(candidate.hands_on_months) : null;
+  const hasRelExp = candidate?.has_relevant_experience === 0 || candidate?.has_relevant_experience === false
+    ? false
+    : (candidate?.has_relevant_experience === 1 || candidate?.has_relevant_experience === true ? true : null);
+  const hasScore = candidate?.ai_fit_score !== null && candidate?.ai_fit_score !== undefined && candidate?.ai_fit_score !== '';
+  const aiScore = hasScore ? Number(candidate.ai_fit_score) : null;
+
+  if (rejectStudents && edu === 'student') {
+    reasons.push('current_student');
+  }
+  if (minHandsOnMonths > 0) {
+    if (hasRelExp === false || (handsOnMonths !== null && Number.isFinite(handsOnMonths) && handsOnMonths < minHandsOnMonths)) {
+      reasons.push('no_hands_on_experience');
+    }
+  }
+  if (aiScore !== null && Number.isFinite(aiScore) && maxAiAutoReject > 0 && aiScore < maxAiAutoReject) {
+    reasons.push('low_ai_fit');
+  }
+
+  if (reasons.length > 0) {
+    return {
+      shortlist_status: 'auto_reject_pending',
+      disqualification_reasons: reasons,
+      should_auto_reject: true,
+      reject_delay_hours: delayHours,
+    };
+  }
+
+  if (aiScore !== null && Number.isFinite(aiScore) && aiScore >= minAiShortlist) {
+    return {
+      shortlist_status: 'shortlisted',
+      disqualification_reasons: [],
+      should_auto_reject: false,
+      reject_delay_hours: delayHours,
+    };
+  }
+
+  return {
+    shortlist_status: 'needs_review',
+    disqualification_reasons: [],
+    should_auto_reject: false,
+    reject_delay_hours: delayHours,
+  };
+}
+
+/**
+ * Hard-deletes a candidate and its stored CV file, recording an Enterprise Audit Log entry.
+ */
+export async function hardDeleteCandidate(env, candidateId, { actor = null, reason = 'manual_delete' } = {}) {
+  const cand = await env.DB.prepare('SELECT * FROM candidates WHERE id = ?').bind(candidateId).first().catch(() => null);
+  if (!cand) return { ok: false, deleted: false, error: 'Không tìm thấy ứng viên' };
+
+  if (cand.cv_storage_key && !String(cand.cv_storage_key).startsWith('d1:') && env.HR_DOCUMENTS) {
+    await env.HR_DOCUMENTS.delete(cand.cv_storage_key).catch(() => {});
+  }
+  await env.DB.prepare('DELETE FROM candidate_cv_files WHERE candidate_id = ?').bind(candidateId).run().catch(() => {});
+  await env.DB.prepare('DELETE FROM candidates WHERE id = ?').bind(candidateId).run();
+
+  try {
+    await recordAuditEvent(env, {
+      actor_id: actor?.id || null,
+      actor_name: actor?.full_name || 'Recruitment Auto-Screen',
+      actor_role: actor?.role || 'system',
+      action: reason === 'manual_delete' ? 'recruitment.candidate.delete' : 'recruitment.candidate.auto_hard_delete',
+      module: 'recruitment',
+      entity_type: 'candidate',
+      entity_id: String(candidateId),
+      summary: `Đã xóa vĩnh viễn hồ sơ ${cand.name || '#' + candidateId} (${cand.application_code || '#' + candidateId}) — lý do: ${reason}`,
+      metadata: {
+        candidate_id: candidateId,
+        application_code: cand.application_code || '',
+        email: cand.email || '',
+        phone: cand.phone || '',
+        position: cand.position || '',
+        disqualification_reasons: cand.disqualification_reasons || '',
+        reason,
+      },
+    });
+  } catch (_) {}
+
+  return { ok: true, deleted: true, candidate_id: candidateId };
+}
+
+/**
+ * Hard-deletes any candidate whose n8n Wait auto-reject schedule has elapsed (unless manually overridden).
+ */
+export async function purgeExpiredAutoRejectedCandidates(env) {
+  const nowIso = new Date().toISOString();
+  const { results: expired = [] } = await env.DB.prepare(
+    "SELECT id FROM candidates WHERE shortlist_status = 'auto_reject_pending' AND reject_scheduled_at != '' AND reject_scheduled_at <= ?"
+  ).bind(nowIso).all().catch(() => ({ results: [] }));
+  let deletedCount = 0;
+  for (const row of expired) {
+    const res = await hardDeleteCandidate(env, row.id, { reason: 'auto_reject_schedule_elapsed' });
+    if (res.deleted) deletedCount += 1;
+  }
+  return deletedCount;
 }
 
 export function generateInboundApiKey() {
@@ -684,6 +977,8 @@ export async function dispatchRecruitmentEvent(env, {
   jobOpening = null,
   actor = null,
   forceSend = false,
+  delayHoursOverride = null,
+  extraPayload = null,
   fetchImpl = fetch,
 }) {
   await ensureRecruitmentSchema(env);
@@ -780,12 +1075,16 @@ export async function dispatchRecruitmentEvent(env, {
           'candidate.rejected': 'candidate.rejected',
         };
         const logRefId = `LOG-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(Date.now()).slice(-4)}`;
+        const effectiveDelayHours = Number.isFinite(Number(delayHoursOverride))
+          ? Math.max(0, Number(delayHoursOverride))
+          : (eventType === 'candidate.rejected' ? 12 : 0);
         const payloadObj = {
           log_id: logRefId,
           event: eventType,
           event_type: v2EventMap[eventType] || eventType,
-          delay_hours: eventType === 'candidate.rejected' ? 12 : 0,
+          delay_hours: effectiveDelayHours,
           timestamp: new Date().toISOString(),
+          ...(extraPayload && typeof extraPayload === 'object' ? extraPayload : {}),
           company: { name: companyName },
           candidate: {
             id: candidate?.id || null,
@@ -992,7 +1291,8 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
   const prompt = [
     'Bạn là chuyên gia Tuyển dụng (HR Tech ATS) của NetViet Marketing Pro.',
     'Hãy chấm điểm độ phù hợp (0-100) của ứng viên dưới đây với vị trí ứng tuyển và trả về ĐÚNG 1 JSON object hợp lệ (không bọc markdown):',
-    '{"fit_score": 0-100, "recommendation": "Phỏng vấn ngay" | "Cân nhắc" | "Chưa phù hợp", "summary": "Tóm tắt ngắn gọn 2 câu tiếng Việt về điểm mạnh và điểm cần làm rõ", "skills": ["kỹ năng 1", "kỹ năng 2"], "alt_position_suggested": "Tên vị trí khác phù hợp hơn nếu điểm < 70, nếu không để rỗng"}',
+    '{"fit_score": 0-100, "recommendation": "Phỏng vấn ngay" | "Cân nhắc" | "Chưa phù hợp", "summary": "Tóm tắt ngắn gọn 2 câu tiếng Việt về điểm mạnh và điểm cần làm rõ", "skills": ["kỹ năng 1", "kỹ năng 2"], "alt_position_suggested": "Tên vị trí khác phù hợp hơn nếu điểm < 70, nếu không để rỗng", "education_status": "student" | "fresh_grad" | "graduated" | "unknown", "hands_on_months": 0, "has_relevant_experience": true}',
+    'Lưu ý: education_status = "student" nếu ứng viên đang là sinh viên ĐH/CĐ chưa tốt nghiệp; hands_on_months = số tháng kinh nghiệm thực chiến ĐÚNG chuyên môn vị trí ứng tuyển (0 nếu chưa có); has_relevant_experience = false nếu chưa từng làm thực tế vai trò này.',
     '',
     '--- HỒ SƠ ỨNG VIÊN ---',
     `Họ tên: ${candidate.name || ''}`,
@@ -1116,15 +1416,100 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     ? parsed.skills.map(s => String(s || '').trim()).filter(Boolean).slice(0, 12).join(', ')
     : String(parsed.skills || '').trim().slice(0, 300);
   const altPos = String(parsed.alt_position_suggested || '').trim().slice(0, 160);
+  const validEdu = ['student', 'fresh_grad', 'graduated', 'unknown'];
+  const eduStatus = validEdu.includes(String(parsed.education_status || '').toLowerCase())
+    ? String(parsed.education_status).toLowerCase()
+    : (candidate.education_status || 'unknown');
+  const handsOnMonths = parsed.hands_on_months !== undefined && parsed.hands_on_months !== null && Number.isFinite(Number(parsed.hands_on_months))
+    ? Math.max(0, Math.round(Number(parsed.hands_on_months)))
+    : (candidate.hands_on_months ?? null);
+  const hasRelevantExp = parsed.has_relevant_experience !== undefined && parsed.has_relevant_experience !== null
+    ? (parsed.has_relevant_experience ? 1 : 0)
+    : (candidate.has_relevant_experience ?? null);
   const budgetEval = evaluateSalaryBudget(candidate.expected_salary || '', job?.salary_range || '', candidate.department || '');
 
-  await env.DB.prepare(`
-    UPDATE candidates
-    SET ai_fit_score = ?, ai_recommendation = ?, ai_summary = ?, ai_skills = ?,
-        alt_position_suggested = ?, salary_over_budget = ?,
-        ai_score_status = 'scored', ai_score_error = '', ai_scored_at = datetime('now','localtime')
-    WHERE id = ?
-  `).bind(fitScore, recommendation, summary, skillsStr, altPos, budgetEval.overBudget, candidate.id).run();
+  const updatedCandidate = {
+    ...candidate,
+    ai_fit_score: fitScore,
+    ai_recommendation: recommendation,
+    ai_summary: summary,
+    ai_skills: skillsStr,
+    alt_position_suggested: altPos,
+    salary_over_budget: budgetEval.overBudget,
+    education_status: eduStatus,
+    hands_on_months: handsOnMonths,
+    has_relevant_experience: hasRelevantExp,
+  };
+
+  let shortlistResult = {
+    shortlist_status: candidate.shortlist_status === 'manual_override' ? 'manual_override' : 'needs_review',
+    disqualification_reasons: [],
+    should_auto_reject: false,
+    reject_delay_hours: 24,
+  };
+  if (candidate.shortlist_status !== 'manual_override') {
+    shortlistResult = evaluateCandidateShortlist(updatedCandidate, job, settings);
+  }
+
+  let rejectScheduledAt = '';
+  let hardDeleted = false;
+  let autoRejectEmailResult = null;
+  const reasonsJson = JSON.stringify(shortlistResult.disqualification_reasons || []);
+
+  if (shortlistResult.should_auto_reject) {
+    const delayHrs = shortlistResult.reject_delay_hours;
+    rejectScheduledAt = new Date(Date.now() + delayHrs * 3600_000).toISOString();
+    await env.DB.prepare(`
+      UPDATE candidates
+      SET ai_fit_score = ?, ai_recommendation = ?, ai_summary = ?, ai_skills = ?,
+          alt_position_suggested = ?, salary_over_budget = ?,
+          education_status = ?, hands_on_months = ?, has_relevant_experience = ?,
+          shortlist_status = ?, disqualification_reasons = ?, reject_scheduled_at = ?,
+          ai_score_status = 'scored', ai_score_error = '', ai_scored_at = datetime('now','localtime')
+      WHERE id = ?
+    `).bind(
+      fitScore, recommendation, summary, skillsStr, altPos, budgetEval.overBudget,
+      eduStatus, handsOnMonths, hasRelevantExp,
+      shortlistResult.shortlist_status, reasonsJson, rejectScheduledAt, candidate.id
+    ).run();
+
+    // Dispatch candidate.rejected to n8n Wait node with configured delay_hours + hard_delete_after_send
+    if (candidate.email) {
+      autoRejectEmailResult = await dispatchRecruitmentEvent(env, {
+        eventType: 'candidate.rejected',
+        candidate: { ...updatedCandidate, stage: 'rejected', shortlist_status: shortlistResult.shortlist_status },
+        delayHoursOverride: delayHrs,
+        extraPayload: {
+          auto_screened: true,
+          hard_delete_after_send: true,
+          disqualification_reasons: shortlistResult.disqualification_reasons,
+          reject_scheduled_at: rejectScheduledAt,
+          callback_url_path: '/api/integrations/recruitment/auto-reject-complete',
+        },
+        fetchImpl,
+      }).catch(() => null);
+    }
+
+    // If delay_hours === 0, hard-delete immediately after dispatching
+    if (delayHrs === 0) {
+      const delRes = await hardDeleteCandidate(env, candidate.id, { reason: 'auto_screen_immediate_reject' });
+      hardDeleted = Boolean(delRes.deleted);
+    }
+  } else {
+    await env.DB.prepare(`
+      UPDATE candidates
+      SET ai_fit_score = ?, ai_recommendation = ?, ai_summary = ?, ai_skills = ?,
+          alt_position_suggested = ?, salary_over_budget = ?,
+          education_status = ?, hands_on_months = ?, has_relevant_experience = ?,
+          shortlist_status = ?, disqualification_reasons = ?, reject_scheduled_at = '',
+          ai_score_status = 'scored', ai_score_error = '', ai_scored_at = datetime('now','localtime')
+      WHERE id = ?
+    `).bind(
+      fitScore, recommendation, summary, skillsStr, altPos, budgetEval.overBudget,
+      eduStatus, handsOnMonths, hasRelevantExp,
+      shortlistResult.shortlist_status, reasonsJson, candidate.id
+    ).run();
+  }
 
   return {
     ok: true,
@@ -1136,6 +1521,14 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     ai_skills: skillsStr,
     alt_position_suggested: altPos,
     salary_over_budget: budgetEval.overBudget,
+    education_status: eduStatus,
+    hands_on_months: handsOnMonths,
+    has_relevant_experience: hasRelevantExp,
+    shortlist_status: shortlistResult.shortlist_status,
+    disqualification_reasons: shortlistResult.disqualification_reasons,
+    reject_scheduled_at: rejectScheduledAt,
+    hard_deleted: hardDeleted,
+    auto_reject_email: autoRejectEmailResult,
     model: usedModel,
   };
 }

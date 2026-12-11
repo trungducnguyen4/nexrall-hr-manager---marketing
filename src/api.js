@@ -553,6 +553,7 @@ export const api = {
   deleteCandidate: (id) => req('DELETE', `/api/candidates/${id}`).then(r => { inv('/api/candidates'); return r; }),
   resendCandidateEmail: (id, d = {}) => req('POST', `/api/candidates/${id}/resend-email`, d).then(r => { inv('/api/candidates', '/api/recruitment/logs'); return r; }),
   scoreCandidateAi: (id) => req('POST', `/api/candidates/${id}/ai-score`, {}).then(r => { inv('/api/candidates'); return r; }),
+  overrideCandidateShortlist: (id) => req('POST', `/api/candidates/${id}/shortlist-override`, {}).then(r => { inv('/api/candidates'); return r; }),
   getRecruitmentJobs: () => req('GET', '/api/recruitment/jobs'),
   createRecruitmentJob: (d) => req('POST', '/api/recruitment/jobs', d).then(r => { inv('/api/recruitment/jobs'); return r; }),
   updateRecruitmentJob: (id, d) => req('PUT', `/api/recruitment/jobs/${id}`, d).then(r => { inv('/api/recruitment/jobs'); return r; }),

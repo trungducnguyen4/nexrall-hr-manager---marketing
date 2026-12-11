@@ -8,6 +8,11 @@ import { recordAuditEvent } from '../services/audit-log.service.js';
 import {
   ensureRecruitmentSchema,
   slugifyJobTitle,
+  normalizeEmail,
+  normalizePhone,
+  clusterDuplicateCandidates,
+  hardDeleteCandidate,
+  purgeExpiredAutoRejectedCandidates,
   generateApplicationCode,
   generateInboundApiKey,
   buildCandidateReplyEmail,
@@ -204,9 +209,9 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
     const applicationCode = generateApplicationCode(candidateId);
     const budgetEval = evaluateSalaryBudget(expectedSalary, jobOpening?.salary_range || '', department);
 
-    // Save application_code & budget evaluation
-    await env.DB.prepare('UPDATE candidates SET application_code = ?, salary_over_budget = ? WHERE id = ?')
-      .bind(applicationCode, budgetEval.overBudget, candidateId)
+    // Save application_code, normalized contact keys & budget evaluation
+    await env.DB.prepare('UPDATE candidates SET application_code = ?, salary_over_budget = ?, email_normalized = ?, phone_normalized = ? WHERE id = ?')
+      .bind(applicationCode, budgetEval.overBudget, normalizeEmail(email), normalizePhone(phone), candidateId)
       .run();
 
     // Upload CV file to R2 if available, otherwise persist directly in D1 (candidate_cv_files)
@@ -608,6 +613,66 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
     }, 201);
   }
 
+  // ── N8N WAIT NODE CALLBACK: AUTO-REJECT STATUS CHECK & HARD DELETE ───────
+  if (path === '/api/integrations/recruitment/auto-reject-complete' && request.method === 'POST') {
+    await ensureRecruitmentSchema(env);
+    const settings = await getAutomationSettings(env);
+    const providedKey = String(
+      request.headers.get('X-NetViet-Inbound-Key') ||
+      request.headers.get('X-API-Key') ||
+      request.headers.get('X-Webhook-Secret') ||
+      ''
+    ).trim();
+    const validKeys = [settings.inbound_api_key, settings.webhook_secret].filter(Boolean);
+    if (!validKeys.length || !providedKey || !validKeys.includes(providedKey)) {
+      return json({ error: 'Unauthorized: X-NetViet-Inbound-Key không hợp lệ' }, 401);
+    }
+
+    const b = await request.json().catch(() => ({}));
+    const candidateId = parseInt(b.candidate_id, 10);
+    if (!Number.isFinite(candidateId) || candidateId <= 0) {
+      return json({ error: 'Thiếu candidate_id hợp lệ' }, 400);
+    }
+
+    const cand = await env.DB.prepare('SELECT * FROM candidates WHERE id = ?').bind(candidateId).first();
+    if (!cand) {
+      return json({ ok: true, deleted: false, already_deleted: true, should_proceed: false });
+    }
+
+    if (cand.shortlist_status === 'manual_override' || (cand.stage && cand.stage !== 'received' && cand.stage !== 'rejected')) {
+      return json({
+        ok: true,
+        skipped: true,
+        deleted: false,
+        should_proceed: false,
+        reason: cand.shortlist_status === 'manual_override' ? 'manual_override' : `stage_advanced:${cand.stage}`,
+        shortlist_status: cand.shortlist_status || '',
+      });
+    }
+
+    // Optional pre-send check right after n8n Wait node before Gmail Send node
+    if (b.check_only) {
+      return json({
+        ok: true,
+        should_proceed: true,
+        candidate_id: candidateId,
+        shortlist_status: cand.shortlist_status || '',
+      });
+    }
+
+    // Hard-delete candidate + CV file after n8n Wait + Gmail reject completes
+    const delRes = await hardDeleteCandidate(env, candidateId, { reason: 'n8n_auto_reject_completed' });
+    if (typeof broadcastAppEvent === 'function') {
+      const p = Promise.resolve(broadcastAppEvent(env, { type: 'recruitment:updated', candidate_id: candidateId })).catch(() => {});
+      if (ctx?.waitUntil) ctx.waitUntil(p);
+    }
+    return json({
+      ok: true,
+      deleted: Boolean(delRes.deleted),
+      candidate_id: candidateId,
+    });
+  }
+
   return null;
 }
 
@@ -631,6 +696,9 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
 
   // ── CANDIDATES LIST ──────────────────────────────────────────────────────
   if (path === '/api/candidates' && request.method === 'GET') {
+    // Auto-purge any candidates whose n8n Wait auto-reject schedule has elapsed
+    await purgeExpiredAutoRejectedCandidates(env).catch(() => {});
+
     const stageFilter = url.searchParams.get('stage') || '';
     let q = 'SELECT * FROM candidates ORDER BY id DESC';
     const params = [];
@@ -643,8 +711,11 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
     if (!fullAccess) {
       list = list.filter(c => sameDepartment(c.department, me.department));
     }
+    const clustered = clusterDuplicateCandidates(list);
+    const dupGroups = new Set(clustered.map(c => c.duplicate_group_key).filter(Boolean));
     return json({
-      candidates: list,
+      candidates: clustered,
+      duplicate_clusters_count: dupGroups.size,
       permissions: {
         can_manage_all: fullAccess,
         can_configure_automation: fullAccess,
@@ -683,7 +754,8 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
 
     const candidateId = r.meta.last_row_id;
     const appCode = generateApplicationCode(candidateId);
-    await env.DB.prepare('UPDATE candidates SET application_code = ? WHERE id = ?').bind(appCode, candidateId).run();
+    await env.DB.prepare('UPDATE candidates SET application_code = ?, email_normalized = ?, phone_normalized = ? WHERE id = ?')
+      .bind(appCode, normalizeEmail(b.email), normalizePhone(b.phone), candidateId).run();
 
     let emailResult = null;
     if (b.send_auto_email && b.email) {
@@ -958,6 +1030,39 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
     }, 201);
   }
 
+  // ── CANDIDATE SHORTLIST OVERRIDE (Cancel Pending Auto-Reject) ────────────
+  const overrideMatch = path.match(/^\/api\/candidates\/(\d+)\/shortlist-override$/);
+  if (overrideMatch && request.method === 'POST') {
+    const candidateId = parseInt(overrideMatch[1], 10);
+    const existing = await env.DB.prepare('SELECT * FROM candidates WHERE id = ?').bind(candidateId).first();
+    if (!existing) return json({ error: 'Không tìm thấy ứng viên' }, 404);
+    if (!fullAccess && !sameDepartment(existing.department, me.department)) {
+      return json({ error: 'Bạn chỉ có quyền thao tác với ứng viên thuộc phòng ban của mình' }, 403);
+    }
+
+    await env.DB.prepare(`
+      UPDATE candidates
+      SET shortlist_status = 'manual_override', reject_scheduled_at = '', manual_override_by = ?
+      WHERE id = ?
+    `).bind(me.id, candidateId).run();
+
+    await recordAuditEvent(env, {
+      actor_id: me.id,
+      actor_name: me.full_name,
+      actor_role: me.role,
+      action: 'recruitment.candidate.shortlist_override',
+      module: 'recruitment',
+      entity_type: 'candidate',
+      entity_id: String(candidateId),
+      summary: `Giữ lại hồ sơ ${existing.name} (${existing.application_code || '#' + candidateId}) — hủy lịch từ chối tự động`,
+    }).catch(() => {});
+
+    if (typeof broadcastAppEvent === 'function') {
+      await broadcastAppEvent(env, { type: 'recruitment:updated', candidate_id: candidateId }).catch(() => {});
+    }
+    return json({ ok: true, shortlist_status: 'manual_override' });
+  }
+
   // ── CANDIDATE CV DOWNLOAD / UPLOAD ───────────────────────────────────────
   const candCvMatch = path.match(/^\/api\/candidates\/(\d+)\/cv$/);
   if (candCvMatch) {
@@ -1054,8 +1159,11 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
     if (dup) slug = `${slug}-${Date.now().toString(36).slice(-4)}`;
 
     const res = await env.DB.prepare(`
-      INSERT INTO job_openings (slug, title, department, location, employment_type, salary_range, description, requirements, status, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO job_openings (
+        slug, title, department, location, employment_type, salary_range, description, requirements, status, created_by,
+        auto_screen_enabled, reject_current_students, min_hands_on_months, min_ai_fit_shortlist, max_ai_fit_auto_reject, auto_reject_delay_hours
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       slug,
       title,
@@ -1066,7 +1174,13 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
       String(b.description || '').trim(),
       String(b.requirements || '').trim(),
       b.status === 'closed' ? 'closed' : 'open',
-      me.id
+      me.id,
+      b.auto_screen_enabled !== undefined ? (b.auto_screen_enabled ? 1 : 0) : 1,
+      b.reject_current_students ? 1 : 0,
+      Math.max(0, parseInt(b.min_hands_on_months ?? 0, 10) || 0),
+      Math.min(100, Math.max(0, parseInt(b.min_ai_fit_shortlist ?? 75, 10) || 75)),
+      Math.min(100, Math.max(0, parseInt(b.max_ai_fit_auto_reject ?? 40, 10) || 40)),
+      Math.max(0, parseInt(b.auto_reject_delay_hours ?? 24, 10) || 0)
     ).run();
 
     return json({ ok: true, id: res.meta.last_row_id, slug }, 201);
@@ -1079,12 +1193,19 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
     if (request.method === 'PUT') {
       const b = await request.json();
       const cols = ['title', 'department', 'location', 'employment_type', 'salary_range', 'description', 'requirements', 'status'];
+      const intCols = ['auto_screen_enabled', 'reject_current_students', 'min_hands_on_months', 'min_ai_fit_shortlist', 'max_ai_fit_auto_reject', 'auto_reject_delay_hours'];
       const sets = [];
       const vals = [];
       for (const c of cols) {
         if (b[c] !== undefined) {
           sets.push(`${c}=?`);
           vals.push(String(b[c]).trim());
+        }
+      }
+      for (const c of intCols) {
+        if (b[c] !== undefined) {
+          sets.push(`${c}=?`);
+          vals.push(c === 'auto_screen_enabled' || c === 'reject_current_students' ? (b[c] ? 1 : 0) : Math.max(0, parseInt(b[c], 10) || 0));
         }
       }
       if (!sets.length) return json({ error: 'Không có dữ liệu cập nhật' }, 400);
@@ -1166,6 +1287,8 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
         provider = ?, webhook_url = ?, webhook_secret = ?, resend_api_key = ?, gemini_api_key = ?,
         sender_name = ?, sender_email = ?, reply_to_email = ?,
         auto_reply_enabled = ?, auto_stage_email_enabled = ?,
+        auto_screen_enabled = ?, default_reject_current_students = ?, default_min_hands_on_months = ?,
+        default_min_ai_fit_shortlist = ?, default_max_ai_fit_auto_reject = ?, default_auto_reject_delay_hours = ?,
         subject_applied = ?, body_applied = ?,
         subject_interview = ?, body_interview = ?,
         subject_offer = ?, body_offer = ?,
@@ -1183,6 +1306,12 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
       String(b.reply_to_email ?? current.reply_to_email).trim(),
       b.auto_reply_enabled !== undefined ? (b.auto_reply_enabled ? 1 : 0) : current.auto_reply_enabled,
       b.auto_stage_email_enabled !== undefined ? (b.auto_stage_email_enabled ? 1 : 0) : current.auto_stage_email_enabled,
+      b.auto_screen_enabled !== undefined ? (b.auto_screen_enabled ? 1 : 0) : (current.auto_screen_enabled ?? 1),
+      b.default_reject_current_students !== undefined ? (b.default_reject_current_students ? 1 : 0) : (current.default_reject_current_students ?? 0),
+      b.default_min_hands_on_months !== undefined ? Math.max(0, parseInt(b.default_min_hands_on_months, 10) || 0) : (current.default_min_hands_on_months ?? 0),
+      b.default_min_ai_fit_shortlist !== undefined ? Math.min(100, Math.max(0, parseInt(b.default_min_ai_fit_shortlist, 10) || 75)) : (current.default_min_ai_fit_shortlist ?? 75),
+      b.default_max_ai_fit_auto_reject !== undefined ? Math.min(100, Math.max(0, parseInt(b.default_max_ai_fit_auto_reject, 10) || 40)) : (current.default_max_ai_fit_auto_reject ?? 40),
+      b.default_auto_reject_delay_hours !== undefined ? Math.max(0, parseInt(b.default_auto_reject_delay_hours, 10) || 0) : (current.default_auto_reject_delay_hours ?? 24),
       String(b.subject_applied ?? current.subject_applied),
       String(b.body_applied ?? current.body_applied),
       String(b.subject_interview ?? current.subject_interview),
