@@ -14,20 +14,26 @@ import { openCandidateDrawer } from './recruitment-drawer.js?v=20261210-drawer-v
 import { richTextFieldHTML, bindRichTextEditors } from '../utils/rich-text.js';
 
 const STAGES = [
-  { key: 'received',   label: 'Mới tiếp nhận', color: '#64748B', bg: '#F1F5F9' },
-  { key: 'screening',  label: 'Sàng lọc',       color: '#3B82F6', bg: '#DBEAFE' },
-  { key: 'interview1', label: 'PV vòng 1',      color: '#F59E0B', bg: '#FEF3C7' },
-  { key: 'interview2', label: 'PV vòng 2',      color: '#F97316', bg: '#FFEDD5' },
-  { key: 'offer',      label: 'Đề xuất (Offer)',color: '#8B5CF6', bg: '#EDE9FE' },
-  { key: 'hired',      label: 'Đã tuyển ✓',     color: '#10B981', bg: '#D1FAE5' },
-  { key: 'rejected',   label: 'Từ chối',        color: '#EF4444', bg: '#FEE2E2' },
+  { key: 'received',   label: 'Mới tiếp nhận',   color: '#64748B', bg: '#F1F5F9' },
+  { key: 'interview1', label: 'Phỏng vấn',       color: '#F59E0B', bg: '#FEF3C7' },
+  { key: 'offer',      label: 'Đề xuất (Offer)', color: '#8B5CF6', bg: '#EDE9FE' },
+  { key: 'rejected',   label: 'Từ chối',         color: '#EF4444', bg: '#FEE2E2' },
 ];
+
+function normalizeStageKey(key) {
+  if (key === 'screening') return 'received';
+  if (key === 'interview2') return 'interview1';
+  if (key === 'hired') return 'offer';
+  return STAGES.some(s => s.key === key) ? key : 'received';
+}
 
 const SOURCES = ['Trang tuyển dụng NetViet', 'LinkedIn', 'Facebook', 'Giới thiệu', 'Website', 'TopCV', 'VietnamWorks', 'Khác'];
 const DEPT_LIST = DEPARTMENTS;
 
 function stageInfo(key) {
-  return STAGES.find(s => s.key === key) || { label: key || 'Mới tiếp nhận', color: '#64748B', bg: '#F1F5F9' };
+  if (key === 'hired') return { key: 'hired', label: 'Đã tuyển ✓', color: '#10B981', bg: '#D1FAE5' };
+  const norm = normalizeStageKey(key);
+  return STAGES.find(s => s.key === norm) || STAGES[0];
 }
 
 function emailBadgeHTML(status) {
@@ -204,7 +210,7 @@ export async function renderRecruitment(el, me) {
       const deptFilter = document.getElementById('recruit-dept-filter')?.value || '';
 
       let filtered = allCandidates;
-      if (stageFilter) filtered = filtered.filter(c => c.stage === stageFilter);
+      if (stageFilter) filtered = filtered.filter(c => normalizeStageKey(c.stage) === stageFilter);
       filtered = filterBySearch(filtered, searchFilter, ['name', 'application_code', 'position', 'email', 'phone']);
       if (deptFilter) filtered = filterByDepartment(filtered, deptFilter, ['department']);
       filtered = sortVietnameseNames(filtered, 'name');
