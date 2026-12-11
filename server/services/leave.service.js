@@ -4,6 +4,12 @@
  */
 
 import { attCountBusinessDaysBetween } from './attendance.service.js';
+import {
+  ensureApprovalAutomationSchema,
+  scheduleApprovalSla,
+  syncApprovedLeaveToAttendance,
+  sweepOverdueApprovals,
+} from './approval-automation.service.js';
 
 export const LEAVE_DOCUMENT_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 export const LEAVE_DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
@@ -249,6 +255,7 @@ export const LeaveService = {
   },
 
   async listRequests(env, url, me, { isHrOrBod, isDirectorHau, isStep1Approver, normalizeDeptName }) {
+    await sweepOverdueApprovals(env).catch(() => {});
     const statusFilter = url.searchParams.get('status') || '';
     const scope = url.searchParams.get('scope') || '';
     const selfOnly = url.searchParams.get('self') === '1' || scope === 'mine';
@@ -302,6 +309,7 @@ export const LeaveService = {
   },
 
   async createRequest(env, data, me, { normalizeDeptName, broadcastAppEvent }) {
+    await ensureApprovalAutomationSchema(env).catch(() => {});
     const b = data || {};
     if (!b.start_date || !b.end_date || !b.type) return { error: 'Chọn loại nghỉ và ngày bắt đầu/kết thúc', status: 400 };
     if (String(b.start_date) > String(b.end_date)) return { error: 'Ngày bắt đầu phải trước hoặc bằng ngày kết thúc', status: 400 };
@@ -351,6 +359,14 @@ export const LeaveService = {
     ]);
     if (documentIds.length) await env.DB.prepare(`UPDATE leave_request_documents SET leave_request_id=? WHERE id IN (${documentIds.map(() => '?').join(',')})`).bind(leaveRequestId, ...documentIds).run();
     await env.DB.prepare('INSERT INTO leave_approval_history (leave_request_id,approval_level,actor_id,actor_name,action,note) VALUES (?,?,?,?,?,?)').bind(leaveRequestId, 0, me.id, me.full_name, 'submitted', 'Gửi đơn xin nghỉ phép').run();
+    const sla = await scheduleApprovalSla(env, {
+      entityType: 'leave',
+      entityId: leaveRequestId,
+      applicant: me,
+      summary: `${leaveType.name || typeCode} (${leaveDays} ngày: ${b.start_date} → ${b.end_date}) — ${reason}`,
+      startDate: b.start_date,
+      endDate: b.end_date,
+    }).catch(() => null);
     if (typeof broadcastAppEvent === 'function') {
       await broadcastAppEvent(env, 'leave', 'leave:created', {
         id: leaveRequestId,
@@ -369,7 +385,7 @@ export const LeaveService = {
         approval_flow: flow,
       }, { actorId: me.id });
     }
-    return { ok: true, id: leaveRequestId };
+    return { ok: true, id: leaveRequestId, sla_remind_at: sla?.sla_remind_at || '', sla_escalate_at: sla?.sla_escalate_at || '' };
   },
 
   async listDocuments(env, leaveId, me, { isHrOrBod }) {
@@ -495,6 +511,9 @@ export const LeaveService = {
 
         await env.DB.prepare('INSERT INTO leave_approval_history (leave_request_id,approval_level,actor_id,actor_name,action,note) VALUES (?,?,?,?,?,?)').bind(id, currentLevel, me.id, me.full_name, 'approved', noteText).run();
 
+        // Auto-sync approved Leave / WFH directly into Attendance calendar (no late/absent penalty)
+        const syncRes = await syncApprovedLeaveToAttendance(env, leaveReq, me).catch(() => ({ ok: false, synced_days: 0, synced_dates: [] }));
+
         if (typeof createEmployeePopup === 'function') {
           await createEmployeePopup(env, {
             userId: leaveReq.employee_id,
@@ -531,7 +550,14 @@ export const LeaveService = {
           }, { actorId: me.id });
         }
 
-        return { ok: true, status: 'approved', final: true };
+        return {
+          ok: true,
+          status: 'approved',
+          final: true,
+          attendance_synced: Boolean(syncRes?.ok),
+          synced_days: syncRes?.synced_days || 0,
+          synced_dates: syncRes?.synced_dates || [],
+        };
       } else {
         // Step 1 approval by HCNS / Manager -> pending_director
         const nextLevel = 2;

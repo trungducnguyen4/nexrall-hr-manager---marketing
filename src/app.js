@@ -27,7 +27,7 @@ async function getView(name) {
     else if (name === 'recruitment') _viewModules[name] = await import('./views/recruitment.js?v=20261211-recruitment-v6');
     else if (name === 'public-apply') _viewModules[name] = await import('./views/public-apply.js?v=20261209-recruitment-v3');
     else if (name === 'payroll')     _viewModules[name] = await import('./views/payroll.js?v=20260916-excel-payroll-v5');
-    else if (name === 'leave')       _viewModules[name] = await import('./views/leave.js?v=20260921-two-step-approval-v2');
+    else if (name === 'leave')       _viewModules[name] = await import('./views/leave.js?v=20261211-escalation-sync-v1');
     else if (name === 'campaigns')   _viewModules[name] = await import('./views/campaigns.js?v=20260811-hr-access-v1');
     else if (name === 'evaluation')  _viewModules[name] = await import('./views/evaluation.js?v=20260903-fix-v1');
     else if (name === 'kpis')        _viewModules[name] = await import('./views/kpis.js?v=20260730-manual-kpi');

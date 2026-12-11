@@ -5,6 +5,7 @@ import { json } from '../lib/response.js';
 import { isHcns, isBgd } from '../lib/roles.js';
 import { deptNormKey } from '../services/departments.service.js';
 import { recordAuditEvent } from '../services/audit-log.service.js';
+import { processEscalationStep } from '../services/approval-automation.service.js';
 import {
   ensureRecruitmentSchema,
   slugifyJobTitle,
@@ -671,6 +672,43 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
       deleted: Boolean(delRes.deleted),
       candidate_id: candidateId,
     });
+  }
+
+  // ── N8N WAIT NODE CALLBACK: APPROVAL AUTO-ESCALATION (24h REMIND / 48h ESCALATE) ──
+  if (path === '/api/integrations/approvals/escalation-step' && request.method === 'POST') {
+    await ensureRecruitmentSchema(env);
+    const settings = await getAutomationSettings(env);
+    const providedKey = String(
+      request.headers.get('X-NetViet-Inbound-Key') ||
+      request.headers.get('X-API-Key') ||
+      request.headers.get('X-Webhook-Secret') ||
+      ''
+    ).trim();
+    const validKeys = [settings.inbound_api_key, settings.webhook_secret].filter(Boolean);
+    if (!validKeys.length || !providedKey || !validKeys.includes(providedKey)) {
+      return json({ error: 'Unauthorized: X-NetViet-Inbound-Key không hợp lệ' }, 401);
+    }
+
+    const b = await request.json().catch(() => ({}));
+    const entityType = String(b.entity_type || '').trim();
+    const entityId = parseInt(b.entity_id, 10);
+    const step = String(b.step || '').trim();
+    if (!entityType || !Number.isFinite(entityId) || entityId <= 0 || !step) {
+      return json({ error: 'Thiếu entity_type, entity_id hoặc step (remind_24h | escalate_48h)' }, 400);
+    }
+
+    const res = await processEscalationStep(env, { entityType, entityId, step, fetchImpl });
+    if (res.error) return json({ error: res.error }, res.status || 400);
+    if (typeof broadcastAppEvent === 'function' && !res.skipped) {
+      const p = Promise.resolve(broadcastAppEvent(env, entityType === 'overtime' ? 'overtime' : 'leave', 'approval:escalated', {
+        entity_type: entityType,
+        entity_id: entityId,
+        step,
+        escalation_level: res.escalation_level,
+      })).catch(() => {});
+      if (ctx?.waitUntil) ctx.waitUntil(p);
+    }
+    return json(res);
   }
 
   return null;

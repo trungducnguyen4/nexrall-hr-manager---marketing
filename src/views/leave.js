@@ -466,18 +466,27 @@ export async function renderLeave(el, me) {
                         ${row.status === 'pending' ? `
                           <div class="leave-approver-hint">
                             <div class="leave-hint-line">Chờ: <em>${esc(row.current_approver && !['Quản lý trực tiếp', 'Ban Giám đốc'].includes(row.current_approver) ? row.current_approver : 'Quản lý / HCNS')}</em></div>
+                            ${Number(row.escalation_level) >= 2
+                              ? `<span style="display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:9999px;background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA;font-size:11px;font-weight:600;margin-top:4px;">${icon('zap', 'xs')} <span>Leo thang 48h → HCNS/BGĐ</span></span>`
+                              : (Number(row.escalation_level) === 1
+                                ? `<span style="display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:9999px;background:#FFFBEB;color:#B45309;border:1px solid #FDE68A;font-size:11px;font-weight:600;margin-top:4px;">${icon('bell', 'xs')} <span>Đã nhắc QL (24h)</span></span>`
+                                : (row.sla_remind_at ? `<div style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#64748B;margin-top:3px;" title="Tự động nhắc Quản lý sau 24h và leo thang HCNS/BGĐ sau 48h qua n8n Wait">${icon('clock', 'xs')} <span>SLA tự động: 24h / 48h</span></div>` : ''))}
                           </div>
                         ` : ''}
                         ${row.status === 'pending_director' ? `
                           <div class="leave-approver-hint">
                             <div class="leave-hint-line">Chờ: <em>Anh Hậu (Phó Tổng Giám Đốc)</em></div>
                             ${row.step1_reviewer_name ? `<div class="leave-hint-sub">Đã duyệt B1: <strong>${esc(row.step1_reviewer_name)}</strong></div>` : ''}
+                            ${Number(row.escalation_level) >= 2
+                              ? `<span style="display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:9999px;background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA;font-size:11px;font-weight:600;margin-top:4px;">${icon('zap', 'xs')} <span>Leo thang 48h → HCNS/BGĐ</span></span>`
+                              : (Number(row.escalation_level) === 1 ? `<span style="display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:9999px;background:#FFFBEB;color:#B45309;border:1px solid #FDE68A;font-size:11px;font-weight:600;margin-top:4px;">${icon('bell', 'xs')} <span>Đã nhắc duyệt (24h)</span></span>` : '')}
                           </div>
                         ` : ''}
                         ${row.status === 'approved' ? `
                           <div class="leave-approver-hint leave-decision-approved">
                             <div class="leave-decision-actor">${icon('check', 'xs')} <span>Duyệt bởi: <strong>${esc(row.approved_by_name || 'Quản lý')}</strong></span></div>
                             ${row.approved_at ? `<div class="leave-decision-time">${formatLeaveDateTime(row.approved_at)}</div>` : ''}
+                            ${Number(row.attendance_synced) === 1 ? `<div style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#047857;font-weight:500;margin-top:3px;">${icon('calendarDays', 'xs')} <span>Đã đồng bộ bảng công (${row.attendance_synced_days || days} ngày)</span></div>` : ''}
                           </div>
                         ` : ''}
                         ${row.status === 'rejected' ? `
