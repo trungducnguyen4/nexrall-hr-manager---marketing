@@ -89,8 +89,8 @@
     },
     {
       "parameters": {
-        "amount": "={{ $json.body.delay_hours || 12 }}",
-        "unit": "hours"
+        "amount": "={{ Number($json.body.delay_hours ?? 0) }}",
+        "unit": "seconds"
       },
       "id": "v2-out-4-reject-wait",
       "name": "4B. Wait Delay (Tránh từ chối gấp)",
