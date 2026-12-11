@@ -11,6 +11,10 @@ const LOGO_URL = 'https://pub-84c3902526ad4c82b488275b43b39e3a.r2.dev/agent-asse
 export async function renderPublicApply(el, { slug = '', isAuthenticated = false } = {}) {
   el.innerHTML = `
     <div style="min-height:100vh;background:#F8FAFC;color:#0F172A;font-family:inherit;">
+      <div role="status" style="background:linear-gradient(90deg,#FFFBEB 0%,#FEF3C7 100%);border-bottom:1px solid #FDE68A;color:#92400E;padding:7px 16px;font-size:12.5px;line-height:1.45;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;text-align:center;">
+        <span style="padding:1px 8px;border-radius:999px;background:#F59E0B;color:#FFFFFF;font-size:10.5px;font-weight:800;letter-spacing:0.04em;">DEMO</span>
+        <span><strong>Trang tuyển dụng Demo</strong> — Toàn bộ thông tin công ty, vị trí tuyển dụng &amp; dữ liệu đều là <strong>dữ liệu giả lập</strong> phục vụ trình diễn sản phẩm (không phải công ty thật).</span>
+      </div>
       <header style="background:#FFFFFF;border-bottom:1px solid #E2E8F0;position:sticky;top:0;z-index:20;">
         <div style="max-width:1180px;margin:0 auto;padding:14px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
           <div style="display:flex;align-items:center;gap:14px;">
@@ -59,8 +63,16 @@ export async function renderPublicApply(el, { slug = '', isAuthenticated = false
 
           <!-- Right: Application form -->
           <div id="pub-form-card" style="background:#FFFFFF;border:1px solid #E2E8F0;border-radius:16px;padding:24px;box-shadow:0 4px 20px rgba(15,23,42,0.04);position:sticky;top:84px;">
-            <h2 style="margin:0 0 4px;font-size:18px;font-weight:700;color:#0F172A;">Nộp hồ sơ ứng tuyển</h2>
-            <p style="margin:0 0 18px;font-size:13px;color:#64748B;">Hồ sơ sẽ được chuyển thẳng vào hệ thống Tuyển dụng của Phòng HCNS.</p>
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
+              <div>
+                <h2 style="margin:0 0 4px;font-size:18px;font-weight:700;color:#0F172A;">Nộp hồ sơ ứng tuyển</h2>
+                <p style="margin:0;font-size:13px;color:#64748B;">Hồ sơ sẽ được chuyển thẳng vào hệ thống Tuyển dụng của Phòng HCNS.</p>
+              </div>
+              <button type="button" id="pub-btn-demo-fill" style="display:inline-flex;align-items:center;gap:5px;padding:7px 12px;border-radius:9px;border:1px solid #FED7AA;background:#FFF7ED;color:#C2410C;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;">
+                <span>✨ Điền nhanh mẫu Demo</span>
+              </button>
+            </div>
+            <div id="pub-demo-fill-hint" style="display:none;margin-bottom:12px;padding:8px 11px;border-radius:9px;background:#ECFDF5;border:1px solid #A7F3D0;color:#047857;font-size:12px;line-height:1.45;"></div>
 
             <form id="pub-apply-form" autocomplete="on" style="display:flex;flex-direction:column;gap:14px;">
               <!-- Honeypot anti-spam -->
@@ -260,6 +272,110 @@ export async function renderPublicApply(el, { slug = '', isAuthenticated = false
   const form = document.getElementById('pub-apply-form');
   const errBox = document.getElementById('pub-error');
   const submitBtn = document.getElementById('pub-submit-btn');
+
+  // 1-Click Demo Auto-Fill (fills all fields + generates & attaches a valid sample PDF CV)
+  const DEMO_PROFILES = [
+    {
+      name: 'Nguyễn Minh Khôi (Demo)',
+      phone: '0909888777',
+      email: 'trungductwice@gmail.com',
+      exp: '2 – 4 năm',
+      salary: '18 triệu',
+      cvUrl: 'https://portfolio-nguyentrungduc.vercel.app',
+      notes: '[Hồ sơ Demo] 2+ năm kinh nghiệm chạy chiến dịch Facebook/TikTok Ads và tối ưu ROAS; sẵn sàng nhận việc ngay sau khi phỏng vấn.',
+      fileName: 'CV-Demo-Nguyen-Minh-Khoi.pdf',
+      pdfTitle: 'CURRICULUM VITAE (DEMO) - NGUYEN MINH KHOI',
+      pdfLines: [
+        'Vi tri mong muon: Performance Marketing / AI Automation',
+        'Kinh nghiem: 2 - 4 nam | Luong ky vong: 18.000.000 VND',
+        'Ky nang: Facebook Ads, TikTok Ads, Google Analytics, n8n, SQL',
+        'Du an noi bat: Toi uu chi phi CPA giam 28% va tu dong hoa bao cao KPI.',
+      ],
+    },
+    {
+      name: 'Trần Bảo Ngọc (Demo)',
+      phone: '0912345678',
+      email: 'trungductwice@gmail.com',
+      exp: '1 – 2 năm',
+      salary: '15 triệu',
+      cvUrl: 'https://behance.net/demo-baongoc',
+      notes: '[Hồ sơ Demo] Thế mạnh quay dựng Short-form Video (TikTok/Reels), kịch bản chuyển đổi cao và làm việc nhóm linh hoạt.',
+      fileName: 'CV-Demo-Tran-Bao-Ngoc.pdf',
+      pdfTitle: 'CURRICULUM VITAE (DEMO) - TRAN BAO NGOC',
+      pdfLines: [
+        'Vi tri mong muon: Content Creator & Short-form Video Editor',
+        'Kinh nghiem: 1 - 2 nam | Luong ky vong: 15.000.000 VND',
+        'Ky nang: CapCut Pro, Premiere Pro, Storytelling, TikTok Shop',
+        'Thanh tich: Xay dung kenh TikTok dat 1.2M views trong 3 thang.',
+      ],
+    },
+  ];
+  let demoProfileIdx = 0;
+
+  function buildSampleDemoPdfFile(profile) {
+    const escPdf = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+    const ops = [
+      '0.933 0.302 0.176 rg 40 760 515 44 re f',
+      '1 1 1 rg',
+      `BT /F2 13 Tf 54 778 Td (${escPdf(profile.pdfTitle)}) Tj ET`,
+      '0.10 0.15 0.22 rg',
+      `BT /F1 10 Tf 54 730 Td (Email: ${escPdf(profile.email)}  |  SDT: ${escPdf(profile.phone)}) Tj ET`,
+    ];
+    let y = 702;
+    for (const ln of profile.pdfLines) {
+      ops.push(`BT /F1 10.5 Tf 54 ${y} Td (- ${escPdf(ln)}) Tj ET`);
+      y -= 20;
+    }
+    ops.push(`BT /F1 9 Tf 54 600 Td (Luu y: Day la tep CV gia lap duoc tao tu dong cho muc dich Demo he thong NetViet HR.) Tj ET`);
+    const stream = ops.join('\n');
+    const objs = [
+      '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+      '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>\nendobj\n',
+      '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+      '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
+      `6 0 obj\n<< /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj\n`,
+    ];
+    let pdf = '%PDF-1.4\n';
+    const offs = [0];
+    for (const o of objs) { offs.push(pdf.length); pdf += o; }
+    const xref = pdf.length;
+    pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= objs.length; i++) pdf += `${String(offs[i]).padStart(10, '0')} 00000 n \n`;
+    pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+    return new File([new TextEncoder().encode(pdf)], profile.fileName, { type: 'application/pdf' });
+  }
+
+  document.getElementById('pub-btn-demo-fill')?.addEventListener('click', () => {
+    const profile = DEMO_PROFILES[demoProfileIdx % DEMO_PROFILES.length];
+    demoProfileIdx += 1;
+
+    if (jobs.length && (!jobSelectEl.value || jobSelectEl.value === '__other__')) {
+      selectJob(jobs[0]);
+      customPosWrap.style.display = 'none';
+    }
+    document.getElementById('pub-name').value = profile.name;
+    document.getElementById('pub-phone').value = profile.phone;
+    document.getElementById('pub-email').value = profile.email;
+    document.getElementById('pub-exp').value = profile.exp;
+    document.getElementById('pub-salary').value = profile.salary;
+    document.getElementById('pub-cv-url').value = profile.cvUrl;
+    document.getElementById('pub-notes').value = profile.notes;
+
+    const fileInput = document.getElementById('pub-cv-file');
+    if (fileInput && typeof DataTransfer !== 'undefined') {
+      const dt = new DataTransfer();
+      dt.items.add(buildSampleDemoPdfFile(profile));
+      fileInput.files = dt.files;
+    }
+
+    const hintEl = document.getElementById('pub-demo-fill-hint');
+    if (hintEl) {
+      hintEl.innerHTML = `Đã điền sẵn hồ sơ mẫu <strong>${esc(profile.name)}</strong> kèm tệp <code>${esc(profile.fileName)}</code>. Bạn có thể đổi Email nếu muốn nhận thử Gmail trực tiếp, rồi bấm <strong>Gửi hồ sơ ứng tuyển ngay</strong>.`;
+      hintEl.style.display = 'block';
+    }
+    errBox.style.display = 'none';
+  });
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
