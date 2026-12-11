@@ -2755,12 +2755,14 @@ export async function handle(request, env, ctx) {
 
 
 
-  // ── PUBLIC RECRUITMENT PORTAL & N8N INBOUND CV (No Session Cookie) ──
+  // ── PUBLIC RECRUITMENT PORTAL & N8N INBOUND / CALLBACK ROUTES (No Session Cookie) ──
   if (
     path === '/api/public/jobs' ||
     path === '/api/public/apply' ||
     path === '/api/integrations/n8n/candidates/inbound' ||
     path === '/api/integrations/n8n/candidates/offer-accepted' ||
+    path === '/api/integrations/recruitment/auto-reject-complete' ||
+    path === '/api/integrations/approvals/escalation-step' ||
     path.startsWith('/api/integrations/n8n/email-logs/')
   ) {
     const pubRes = await handlePublicRecruitmentRoutes(request, env, path, ctx, {

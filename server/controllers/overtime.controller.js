@@ -1,5 +1,6 @@
 import { json, err } from '../lib/response.js';
 import { recordAuditEvent } from '../services/audit-log.service.js';
+import { scheduleApprovalSla, sweepOverdueApprovals } from '../services/approval-automation.service.js';
 import {
   listOvertimeRequests,
   createOvertimeRequest,
@@ -13,6 +14,7 @@ import {
 
 export const OvertimeController = {
   async listRequests({ env, url, me }, options) {
+    await sweepOverdueApprovals(env).catch(() => {});
     const month = String(url.searchParams.get('month') || '');
     const status = String(url.searchParams.get('status') || '');
     const results = await listOvertimeRequests(env, me, { month, status }, options);
@@ -32,6 +34,15 @@ export const OvertimeController = {
 
     const result = await createOvertimeRequest(env, me, { attendanceId, reason }, { attShiftBounds, attToMinutes, broadcastAppEvent });
     if (result.error) return err(result.status || 400, result.error);
+    const otId = result.id || result.request?.id;
+    if (otId) {
+      await scheduleApprovalSla(env, {
+        entityType: 'overtime',
+        entityId: otId,
+        applicant: me,
+        summary: `Đơn OT #${otId} — ${reason}`,
+      }).catch(() => {});
+    }
     return json(result);
   },
 

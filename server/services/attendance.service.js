@@ -3,6 +3,8 @@
  * Quản lý chấm công GPS, geofence, đăng ký ca/WFH, duyệt 2 bước WFH, và tổng hợp ngày công
  */
 
+import { scheduleApprovalSla } from './approval-automation.service.js';
+
 export const ATT_STANDARD_SHIFTS = {
   morning:   { start: '08:30', lateAfter: '08:35', end: '12:00' },
   afternoon: { start: '13:30', lateAfter: '13:35', end: '17:00' },
@@ -637,6 +639,16 @@ export const AttendanceService = {
         "INSERT INTO attendance (user_id,date,work_type,shift,expected_start,expected_end,registered,status,note,wfh_status,wfh_reason,wfh_proof_url,wfh_proof_filename,wfh_proof_document_id) VALUES (?,?,?,?,?,?,1,'registered',?,CASE WHEN ?='wfh' THEN 'pending' ELSE NULL END,?,?,?,?)"
       ).bind(me.id, todayStr, workType, shift, expectedStart, expectedEnd, note, workType, wfhReason || null, wfhProofUrl, wfhProofFilename, wfhProofDocId).run();
       recordId = insRes?.meta?.last_row_id || null;
+    }
+    if (workType === 'wfh' && recordId) {
+      await scheduleApprovalSla(env, {
+        entityType: 'wfh',
+        entityId: recordId,
+        applicant: me,
+        summary: `Đăng ký WFH ngày ${todayStr} — ${wfhReason || 'Làm việc từ xa'}`,
+        startDate: todayStr,
+        endDate: todayStr,
+      }).catch(() => {});
     }
     if (typeof broadcastAppEvent === 'function') {
       await broadcastAppEvent(env, 'attendance', 'attendance:registered', {
