@@ -9,17 +9,23 @@ const DRAWER_ID = 'nv-recruit-drawer-root';
 const CONFIRM_ID = 'nv-recruit-confirm-root';
 
 const STAGES = [
-  { key: 'received',   label: 'Mới tiếp nhận', color: '#64748B', bg: '#F1F5F9' },
-  { key: 'screening',  label: 'Sàng lọc',       color: '#3B82F6', bg: '#DBEAFE' },
-  { key: 'interview1', label: 'PV vòng 1',      color: '#F59E0B', bg: '#FEF3C7' },
-  { key: 'interview2', label: 'PV vòng 2',      color: '#F97316', bg: '#FFEDD5' },
-  { key: 'offer',      label: 'Đề xuất (Offer)',color: '#8B5CF6', bg: '#EDE9FE' },
-  { key: 'hired',      label: 'Đã tuyển',       color: '#10B981', bg: '#D1FAE5' },
-  { key: 'rejected',   label: 'Từ chối',        color: '#EF4444', bg: '#FEE2E2' },
+  { key: 'received',   label: 'Mới tiếp nhận',   color: '#64748B', bg: '#F1F5F9' },
+  { key: 'interview1', label: 'Phỏng vấn',       color: '#F59E0B', bg: '#FEF3C7' },
+  { key: 'offer',      label: 'Đề xuất (Offer)', color: '#8B5CF6', bg: '#EDE9FE' },
+  { key: 'rejected',   label: 'Từ chối',         color: '#EF4444', bg: '#FEE2E2' },
 ];
 
+function normalizeStageKey(key) {
+  if (key === 'screening') return 'received';
+  if (key === 'interview2') return 'interview1';
+  if (key === 'hired') return 'offer';
+  return STAGES.some(s => s.key === key) ? key : 'received';
+}
+
 function stageMeta(key) {
-  return STAGES.find(s => s.key === key) || STAGES[0];
+  if (key === 'hired') return { key: 'hired', label: 'Đã tuyển', color: '#10B981', bg: '#D1FAE5' };
+  const norm = normalizeStageKey(key);
+  return STAGES.find(s => s.key === norm) || STAGES[0];
 }
 
 function toEmbedUrl(url) {
@@ -106,7 +112,8 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
   const interviewers = detail.interviewers || [];
 
   let leftTab = 'cv';
-  let rightTab = 'eval';
+  let rightTab = 'flow';
+  let draftStage = normalizeStageKey(cand.stage);
   let showDupBox = false;
 
   const panel = root.querySelector('.nv-drawer-panel');
@@ -114,7 +121,12 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
   function renderDrawer() {
     const appCode = cand.application_code || `APP-${cand.id}`;
     const zaloPhone = cleanZaloPhone(cand.phone);
-    const isHired = cand.stage === 'hired';
+    const canOnboard = cand.stage === 'offer' || cand.stage === 'hired' || draftStage === 'offer';
+    const isInterviewFlow = draftStage === 'interview1';
+    const isOfferFlow = draftStage === 'offer';
+    const isRejectedFlow = draftStage === 'rejected';
+    const isReceivedFlow = draftStage === 'received';
+    const sendsEmailForStage = isInterviewFlow || isOfferFlow || isRejectedFlow;
     const cvEmbed = cand.cv_storage_key
       ? `/api/candidates/${cand.id}/cv`
       : toEmbedUrl(cand.cv_url);
@@ -167,11 +179,11 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <label style="font-size:12px;font-weight:600;color:#64748B;">Trạng thái:</label>
-            <select id="nv-drawer-stage" class="input" style="padding:6px 10px;font-size:12.5px;font-weight:700;min-width:160px;">
-              ${STAGES.map(s => `<option value="${s.key}" ${cand.stage === s.key ? 'selected' : ''}>${s.label}</option>`).join('')}
+            <select id="nv-drawer-stage" class="input" style="padding:6px 10px;font-size:12.5px;font-weight:700;min-width:165px;">
+              ${STAGES.map(s => `<option value="${s.key}" ${draftStage === s.key ? 'selected' : ''}>${s.label}</option>`).join('')}
             </select>
             ${canManageAll ? `
-              <button type="button" id="nv-btn-onboard" class="${isHired ? 'btn-primary' : 'btn-secondary'} btn-sm" style="display:inline-flex;align-items:center;gap:5px;${isHired ? 'background:#10B981;border-color:#10B981;' : 'opacity:0.55;'}" ${!isHired ? 'disabled title="Chuyển trạng thái sang Đã tuyển để mở khóa nút Nhận việc"' : ''}>
+              <button type="button" id="nv-btn-onboard" class="${canOnboard ? 'btn-primary' : 'btn-secondary'} btn-sm" style="display:inline-flex;align-items:center;gap:5px;${canOnboard ? 'background:#10B981;border-color:#10B981;' : 'opacity:0.55;'}" ${!canOnboard ? 'disabled title="Chuyển trạng thái sang Đề xuất (Offer) để tạo tài khoản Nhận việc"' : ''}>
                 ${icon('userPlus', 'xs')} <span>Nhận việc</span>
               </button>
             ` : ''}
@@ -243,119 +255,139 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
           </div>
         </div>
 
-        <!-- RIGHT COLUMN: EVALUATION / INTERVIEW & OFFER / LOGS -->
+        <!-- RIGHT COLUMN: STAGE-DRIVEN FLOW / EMAIL LOGS -->
         <div class="nv-drawer-right">
           <div class="nv-drawer-tabs">
-            <button type="button" class="nv-drawer-tab ${rightTab === 'eval' ? 'active' : ''}" data-right-tab="eval">${icon('clipboardCheck', 'xs')} <span>Hồ sơ &amp; Đánh giá</span></button>
-            <button type="button" class="nv-drawer-tab ${rightTab === 'schedule' ? 'active' : ''}" data-right-tab="schedule">${icon('calendarDays', 'xs')} <span>Lịch PV &amp; Offer</span></button>
+            <button type="button" class="nv-drawer-tab ${rightTab === 'flow' ? 'active' : ''}" data-right-tab="flow">${icon('clipboardCheck', 'xs')} <span>Xử lý theo trạng thái</span></button>
             <button type="button" class="nv-drawer-tab ${rightTab === 'logs' ? 'active' : ''}" data-right-tab="logs">${icon('mail', 'xs')} <span>Nhật ký &amp; Email (${emailLogs.length})</span></button>
           </div>
           <div class="nv-drawer-scroll">
-            ${rightTab === 'eval' ? `
-              <div style="display:flex;flex-direction:column;gap:14px;">
-                ${cand.ai_summary ? `
-                  <div style="padding:12px;border-radius:10px;background:#FFF8F6;border:1px solid #FED7CC;font-size:12.5px;color:#334155;">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                      <span style="font-weight:700;color:#C8361A;display:inline-flex;align-items:center;gap:5px;">${icon('brain', 'xs')} Tóm tắt AI Scan CV</span>
-                      ${cand.ai_fit_score !== null && cand.ai_fit_score !== undefined ? `<span style="padding:2px 8px;border-radius:999px;background:#EE4D2D;color:#FFFFFF;font-size:11px;font-weight:700;">Fit ${cand.ai_fit_score}/100</span>` : ''}
-                    </div>
-                    <div style="white-space:pre-line;line-height:1.55;">${esc(cand.ai_summary)}</div>
-                  </div>
-                ` : ''}
-
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;font-size:12.5px;">
-                  <div><span style="color:#64748B;">Kinh nghiệm:</span><br/><strong>${esc(cand.experience_years || 'Chưa rõ')}</strong></div>
-                  <div><span style="color:#64748B;">Lương mong muốn:</span><br/><strong>${esc(cand.expected_salary || 'Thỏa thuận')}</strong></div>
-                  <div><span style="color:#64748B;">Ngày nộp hồ sơ:</span><br/><strong style="font-variant-numeric:tabular-nums;">${cand.apply_date ? fmtDate(cand.apply_date) : '—'}</strong></div>
-                  <div><span style="color:#64748B;">Bài test:</span><br/><strong>${esc(cand.test_status || 'Chưa giao')}</strong> ${cand.test_url ? `<a href="${esc(cand.test_url)}" target="_blank" rel="noopener" style="color:#EE4D2D;margin-left:4px;">Xem</a>` : ''}</div>
+            ${rightTab === 'flow' ? `
+              <form id="nv-flow-form" style="display:flex;flex-direction:column;gap:14px;">
+                <!-- Stage Stepper Indicator (4 Clear Stages) -->
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  ${STAGES.map(s => {
+                    const active = draftStage === s.key;
+                    return `<button type="button" class="nv-stage-pill" data-stage="${s.key}" style="padding:5px 11px;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;border:1.5px solid ${active ? s.color : '#E2E8F0'};background:${active ? s.bg : '#FFFFFF'};color:${active ? s.color : '#64748B'};transition:all 0.15s;">${esc(s.label)}</button>`;
+                  }).join('')}
                 </div>
 
-                <form id="nv-eval-form" style="display:flex;flex-direction:column;gap:12px;padding-top:6px;border-top:1px solid #E2E8F0;">
-                  <div style="font-size:12.5px;font-weight:700;color:#0F172A;text-transform:uppercase;letter-spacing:0.03em;">Đánh giá của Leader / HCNS (Nội bộ)</div>
-                  <div>
-                    <label class="field-label">Kết quả đánh giá</label>
-                    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;">
+                ${isReceivedFlow ? `
+                  <!-- FLOW 1: MỚI TIẾP NHẬN -->
+                  ${cand.ai_summary ? `
+                    <div style="padding:12px;border-radius:10px;background:#FFF8F6;border:1px solid #FED7CC;font-size:12.5px;color:#334155;">
+                      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                        <span style="font-weight:700;color:#C8361A;display:inline-flex;align-items:center;gap:5px;">${icon('brain', 'xs')} Tóm tắt AI Scan CV</span>
+                        ${cand.ai_fit_score !== null && cand.ai_fit_score !== undefined ? `<span style="padding:2px 8px;border-radius:999px;background:#EE4D2D;color:#FFFFFF;font-size:11px;font-weight:700;">Fit ${cand.ai_fit_score}/100</span>` : ''}
+                      </div>
+                      <div style="white-space:pre-line;line-height:1.55;">${esc(cand.ai_summary)}</div>
+                    </div>
+                  ` : ''}
+                  <div class="nv-drawer-grid-2" style="padding:12px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;font-size:12.5px;">
+                    <div><span style="color:#64748B;">Kinh nghiệm:</span><br/><strong>${esc(cand.experience_years || 'Chưa rõ')}</strong></div>
+                    <div><span style="color:#64748B;">Lương mong muốn:</span><br/><strong>${esc(cand.expected_salary || 'Thỏa thuận')}</strong></div>
+                    <div><span style="color:#64748B;">Ngày nộp hồ sơ:</span><br/><strong style="font-variant-numeric:tabular-nums;">${cand.apply_date ? fmtDate(cand.apply_date) : '—'}</strong></div>
+                    <div><span style="color:#64748B;">Bài test:</span><br/><strong>${esc(cand.test_status || 'Chưa giao')}</strong> ${cand.test_url ? `<a href="${esc(cand.test_url)}" target="_blank" rel="noopener" style="color:#EE4D2D;margin-left:4px;">Xem</a>` : ''}</div>
+                  </div>
+                  <div style="padding:12px;border-radius:10px;background:#FFFFFF;border:1px solid #E2E8F0;display:flex;flex-direction:column;gap:10px;">
+                    <div style="font-size:12px;font-weight:700;color:#0F172A;text-transform:uppercase;">Đánh giá sơ bộ của Leader / HCNS</div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
                       ${[
                         { v: 'pass', label: 'Đạt', color: '#047857', bg: '#ECFDF5' },
                         { v: 'consider', label: 'Cân nhắc', color: '#B45309', bg: '#FFFBEB' },
                         { v: 'reject', label: 'Loại', color: '#B91C1C', bg: '#FEF2F2' },
                       ].map(opt => `
-                        <label style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;border:1px solid #E2E8F0;background:${cand.leader_verdict === opt.v ? opt.bg : '#FFFFFF'};color:${cand.leader_verdict === opt.v ? opt.color : '#334155'};font-size:12.5px;font-weight:600;cursor:pointer;">
+                        <label style="display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:8px;border:1px solid #E2E8F0;background:${cand.leader_verdict === opt.v ? opt.bg : '#FFFFFF'};color:${cand.leader_verdict === opt.v ? opt.color : '#334155'};font-size:12.5px;font-weight:600;cursor:pointer;">
                           <input type="radio" name="nv-verdict" value="${opt.v}" ${cand.leader_verdict === opt.v ? 'checked' : ''}/> ${opt.label}
                         </label>
                       `).join('')}
                     </div>
-                  </div>
-                  <div>
-                    <label class="field-label">Lương đề xuất của Leader</label>
-                    <input id="nv-eval-salary" class="input" value="${esc(cand.leader_proposed_salary || '')}" placeholder="VD: 18.000.000 VNĐ (Gross)" style="width:100%;"/>
-                  </div>
-                  <div>
-                    <label class="field-label">Nhận xét phỏng vấn / Ghi chú nội bộ <span style="font-weight:400;color:#64748B;">(KHÔNG gửi ứng viên)</span></label>
-                    <textarea id="nv-eval-comment" class="input" rows="4" placeholder="VD: Tư duy ads tốt, chủ động, cần bổ sung kỹ năng đọc báo cáo..." style="width:100%;">${esc(cand.leader_comment || cand.notes || '')}</textarea>
-                  </div>
-                  <div style="display:flex;justify-content:flex-end;">
-                    <button type="submit" class="btn-primary btn-sm">Lưu đánh giá</button>
-                  </div>
-                </form>
-              </div>
-            ` : rightTab === 'schedule' ? `
-              <form id="nv-schedule-form" style="display:flex;flex-direction:column;gap:14px;">
-                <div style="padding:12px;border-radius:10px;background:#FFF7F5;border:1px solid #FED7AA;display:flex;flex-direction:column;gap:10px;">
-                  <div style="font-size:12.5px;font-weight:700;color:#C2410C;">Lịch phỏng vấn (tự điền biến vào mẫu Email Mời PV)</div>
-                  <div>
-                    <label class="field-label">Ngày giờ phỏng vấn <span style="color:#DC2626;">*</span></label>
-                    <input id="nv-sch-at" type="datetime-local" class="input" value="${esc(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(cand.interview_at || '') ? cand.interview_at.slice(0, 16) : '')}" style="width:100%;"/>
-                    ${cand.interview_at && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(cand.interview_at) ? `<div style="font-size:11px;color:#64748B;margin-top:3px;">Lịch cũ: ${esc(cand.interview_at)}</div>` : ''}
-                  </div>
-                  <div class="nv-drawer-grid-2">
                     <div>
-                      <label class="field-label">Hình thức</label>
-                      <select id="nv-sch-mode" class="input" style="width:100%;">
-                        <option value="google_meet" ${(cand.interview_mode || 'google_meet') === 'google_meet' || cand.interview_mode === 'online' ? 'selected' : ''}>Online — Google Meet</option>
-                        <option value="zoom" ${cand.interview_mode === 'zoom' ? 'selected' : ''}>Online — Zoom</option>
-                        <option value="offline" ${cand.interview_mode === 'offline' ? 'selected' : ''}>Offline — Tại văn phòng</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label class="field-label">Người phỏng vấn</label>
-                      <select id="nv-sch-interviewer" class="input" style="width:100%;">
-                        <option value="">— Chọn Leader / HCNS —</option>
-                        ${interviewers.map(u => `<option value="${esc(u.email || u.id)}" ${String(cand.interviewer_ids || '') === String(u.email || u.id) ? 'selected' : ''}>${esc(u.full_name)} (${esc(u.department || u.role)})</option>`).join('')}
-                      </select>
+                      <label class="field-label">Lương đề xuất của Leader</label>
+                      <input id="nv-eval-salary" class="input" value="${esc(cand.leader_proposed_salary || '')}" placeholder="VD: 18.000.000 VNĐ (Gross)" style="width:100%;"/>
                     </div>
                   </div>
-                  <div>
-                    <label class="field-label">Địa điểm / Link Google Meet hoặc Zoom</label>
-                    <input id="nv-sch-loc" class="input" value="${esc(cand.interview_location || '')}" placeholder="VD: Văn phòng HCM hoặc https://meet.google.com/..." style="width:100%;"/>
+                ` : isInterviewFlow ? `
+                  <!-- FLOW 2: PHỎNG VẤN -->
+                  <div style="padding:12px;border-radius:10px;background:#FFF7F5;border:1px solid #FED7AA;display:flex;flex-direction:column;gap:10px;">
+                    <div style="font-size:12.5px;font-weight:700;color:#C2410C;">Box Lịch hẹn phỏng vấn (tự điền vào Thư mời phỏng vấn)</div>
+                    <div>
+                      <label class="field-label">Ngày giờ phỏng vấn <span style="color:#DC2626;">*</span></label>
+                      <input id="nv-sch-at" type="datetime-local" class="input" value="${esc(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(cand.interview_at || '') ? cand.interview_at.slice(0, 16) : '')}" style="width:100%;"/>
+                      ${cand.interview_at && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(cand.interview_at) ? `<div style="font-size:11px;color:#64748B;margin-top:3px;">Lịch cũ: ${esc(cand.interview_at)}</div>` : ''}
+                    </div>
+                    <div class="nv-drawer-grid-2">
+                      <div>
+                        <label class="field-label">Hình thức phỏng vấn</label>
+                        <select id="nv-sch-mode" class="input" style="width:100%;">
+                          <option value="google_meet" ${(cand.interview_mode || 'google_meet') === 'google_meet' || cand.interview_mode === 'online' ? 'selected' : ''}>Online — Google Meet</option>
+                          <option value="zoom" ${cand.interview_mode === 'zoom' ? 'selected' : ''}>Online — Zoom</option>
+                          <option value="offline" ${cand.interview_mode === 'offline' ? 'selected' : ''}>Offline — Tại văn phòng</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label class="field-label">Người phỏng vấn</label>
+                        <select id="nv-sch-interviewer" class="input" style="width:100%;">
+                          <option value="">— Chọn Leader / HCNS —</option>
+                          ${interviewers.map(u => `<option value="${esc(u.email || u.id)}" ${String(cand.interviewer_ids || '') === String(u.email || u.id) ? 'selected' : ''}>${esc(u.full_name)} (${esc(u.department || u.role)})</option>`).join('')}
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label class="field-label">Địa điểm / Link Google Meet hoặc Zoom</label>
+                      <input id="nv-sch-loc" class="input" value="${esc(cand.interview_location || '')}" placeholder="VD: https://meet.google.com/... hoặc Văn phòng HCM" style="width:100%;"/>
+                    </div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                      <button type="button" id="nv-btn-open-meet" class="btn-secondary btn-sm" style="font-size:11.5px;padding:4px 9px;">+ Tạo lịch Google Meet</button>
+                      <button type="button" id="nv-btn-open-zoom" class="btn-secondary btn-sm" style="font-size:11.5px;padding:4px 9px;">+ Tạo phòng Zoom</button>
+                    </div>
                   </div>
+                ` : isOfferFlow ? `
+                  <!-- FLOW 3: ĐỀ XUẤT (OFFER) -->
+                  <div style="padding:12px;border-radius:10px;background:#F0FDF4;border:1px solid #BBF7D0;display:flex;flex-direction:column;gap:10px;">
+                    <div style="font-size:12.5px;font-weight:700;color:#166534;">Box Thư mời nhận việc (Tự xuất file PDF tiếng Việt chuẩn BLLĐ 2019)</div>
+                    <div class="nv-drawer-grid-2">
+                      <div>
+                        <label class="field-label">Lương thử việc (≥ 85%)</label>
+                        <input id="nv-off-prob-sal" class="input" value="${esc(cand.offer_probation_salary || '')}" placeholder="VD: 15.300.000 VNĐ (85%)" style="width:100%;"/>
+                      </div>
+                      <div>
+                        <label class="field-label">Lương chính thức (Gross)</label>
+                        <input id="nv-off-sal" class="input" value="${esc(cand.offer_salary || cand.leader_proposed_salary || '')}" placeholder="VD: 18.000.000 VNĐ" style="width:100%;"/>
+                      </div>
+                      <div>
+                        <label class="field-label">Ngày nhận việc dự kiến</label>
+                        <input id="nv-off-start" type="date" class="input" value="${esc(/^\d{4}-\d{2}-\d{2}$/.test(cand.offer_start_date || '') ? cand.offer_start_date : '')}" style="width:100%;"/>
+                      </div>
+                      <div>
+                        <label class="field-label">Hạn xác nhận Offer</label>
+                        <input id="nv-off-deadline" type="datetime-local" class="input" value="${esc(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(cand.offer_deadline || '') ? cand.offer_deadline.slice(0, 16) : '')}" style="width:100%;"/>
+                      </div>
+                    </div>
+                    <div>
+                      <label class="field-label">Thời gian thử việc (Điều 25 BLLĐ 2019)</label>
+                      <input id="nv-off-prob" class="input" value="${esc(cand.offer_probation || '02 tháng (85% lương chính thức)')}" style="width:100%;"/>
+                    </div>
+                  </div>
+                ` : `
+                  <!-- FLOW 4: TỪ CHỐI -->
+                  <div style="padding:12px 14px;border-radius:10px;background:#FEF2F2;border:1px solid #FECACA;font-size:12.5px;color:#991B1B;line-height:1.55;">
+                    <strong>Box Thư cảm ơn &amp; từ chối lịch sự</strong><br/>
+                    Khi bấm <strong>Cập nhật &amp; Gửi Gmail</strong>, hệ thống sẽ gửi thư cảm ơn lịch sự tới ứng viên (hoàn toàn <strong>không</strong> đính kèm ghi chú nội bộ HCNS).
+                  </div>
+                `}
+
+                <!-- Ghi chú nội bộ HCNS (luôn tách biệt, không gửi ứng viên) -->
+                <div>
+                  <label class="field-label">Ghi chú nội bộ HCNS <span style="font-weight:400;color:#64748B;">(chỉ lưu nội bộ — KHÔNG gửi ứng viên)</span></label>
+                  <textarea id="nv-eval-comment" class="input" rows="3" placeholder="Nhập nhận xét phỏng vấn hoặc ghi chú nội bộ..." style="width:100%;">${esc(cand.leader_comment || cand.notes || '')}</textarea>
                 </div>
 
-                <div style="padding:12px;border-radius:10px;background:#F0FDF4;border:1px solid #BBF7D0;display:flex;flex-direction:column;gap:10px;">
-                  <div style="font-size:12.5px;font-weight:700;color:#166534;">Thông tin Offer (tự sinh file PDF Thư mời nhận việc đính kèm)</div>
-                  <div class="nv-drawer-grid-2">
-                    <div>
-                      <label class="field-label">Lương thử việc</label>
-                      <input id="nv-off-prob-sal" class="input" value="${esc(cand.offer_probation_salary || '')}" placeholder="VD: 15.300.000 VNĐ (85%)" style="width:100%;"/>
-                    </div>
-                    <div>
-                      <label class="field-label">Lương chính thức</label>
-                      <input id="nv-off-sal" class="input" value="${esc(cand.offer_salary || cand.leader_proposed_salary || '')}" placeholder="VD: 18.000.000 VNĐ (Gross)" style="width:100%;"/>
-                    </div>
-                    <div>
-                      <label class="field-label">Ngày nhận việc dự kiến</label>
-                      <input id="nv-off-start" type="date" class="input" value="${esc(/^\d{4}-\d{2}-\d{2}$/.test(cand.offer_start_date || '') ? cand.offer_start_date : '')}" style="width:100%;"/>
-                    </div>
-                    <div>
-                      <label class="field-label">Hạn xác nhận Offer</label>
-                      <input id="nv-off-deadline" type="datetime-local" class="input" value="${esc(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(cand.offer_deadline || '') ? cand.offer_deadline.slice(0, 16) : '')}" style="width:100%;"/>
-                    </div>
-                  </div>
-                </div>
-
-                <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding-bottom:56px;">
+                <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding-bottom:24px;">
                   <button type="submit" id="nv-btn-save-only" class="btn-secondary btn-sm" style="display:inline-flex;align-items:center;gap:5px;">${icon('save', 'xs')} <span>Cập nhật</span></button>
-                  <button type="button" id="nv-btn-save-and-email" class="btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:5px;" ${!cand.email ? 'disabled title="Ứng viên chưa có địa chỉ email"' : ''}>${icon('send', 'xs')} <span>Cập nhật &amp; Gửi Gmail</span></button>
+                  ${sendsEmailForStage ? `
+                    <button type="button" id="nv-btn-save-and-email" class="btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:5px;" ${!cand.email ? 'disabled title="Ứng viên chưa có địa chỉ email"' : ''}>${icon('send', 'xs')} <span>Cập nhật &amp; Gửi Gmail</span></button>
+                  ` : ''}
                 </div>
               </form>
             ` : `
@@ -397,58 +429,43 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
       btn.addEventListener('click', () => { rightTab = btn.dataset.rightTab; renderDrawer(); });
     });
 
-    // Stage change with Anti-Misclick Email Confirmation Popup
-    const stageSel = panel.querySelector('#nv-drawer-stage');
-    stageSel?.addEventListener('change', async () => {
-      const nextStage = stageSel.value;
-      if (nextStage === cand.stage) return;
+    // Stage change (header dropdown & 4-stage pills) -> immediately switch dynamic follow-up box
+    const switchDraftStage = (nextStage) => {
+      draftStage = normalizeStageKey(nextStage);
+      rightTab = 'flow';
+      renderDrawer();
+    };
+    panel.querySelector('#nv-drawer-stage')?.addEventListener('change', (e) => {
+      switchDraftStage(e.currentTarget.value);
+    });
+    panel.querySelectorAll('.nv-stage-pill').forEach(btn => {
+      btn.addEventListener('click', () => switchDraftStage(btn.dataset.stage));
+    });
 
-      // Require interview_at before moving to PV1 / PV2
-      if ((nextStage === 'interview1' || nextStage === 'interview2') && !String(cand.interview_at || '').trim()) {
-        stageSel.value = cand.stage;
-        rightTab = 'schedule';
-        renderDrawer();
-        toast('Vui lòng nhập Ngày giờ phỏng vấn ở tab "Lịch PV & Offer" rồi lưu trước khi chuyển sang PV!', 'warning');
-        panel.querySelector('#nv-sch-at')?.focus();
-        return;
-      }
-
-      const needsEmailConfirm = ['interview1', 'interview2', 'offer', 'rejected'].includes(nextStage) && Boolean(cand.email);
-      if (!needsEmailConfirm) {
-        try {
-          const r = await api.updateCandidate(cand.id, { stage: nextStage, send_stage_email: false });
-          cand = r.candidate || { ...cand, stage: nextStage };
-          toast('Đã cập nhật trạng thái ứng viên!', 'success');
-          renderDrawer();
-          onUpdated?.();
-        } catch (err) {
-          stageSel.value = cand.stage;
-          toast(err.message || 'Lỗi đổi trạng thái', 'error');
+    // Quick Meet / Zoom launchers inside Interview box
+    panel.querySelector('#nv-btn-open-meet')?.addEventListener('click', () => {
+      const modeSel = panel.querySelector('#nv-sch-mode');
+      if (modeSel) modeSel.value = 'google_meet';
+      const dt = panel.querySelector('#nv-sch-at')?.value || '';
+      const title = encodeURIComponent(`Phỏng vấn ${cand.position || ''} — ${cand.name || ''}`);
+      const guest = cand.email ? `&add=${encodeURIComponent(cand.email)}` : '';
+      let datesParam = '';
+      if (dt) {
+        const start = new Date(dt);
+        if (!Number.isNaN(start.getTime())) {
+          const end = new Date(start.getTime() + 45 * 60 * 1000);
+          const fmtCal = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+          datesParam = `&dates=${fmtCal(start)}/${fmtCal(end)}`;
         }
-        return;
       }
-
-      // Open Anti-Misclick Email Preview Confirmation Popup
-      await openEmailConfirmPopup(cand, nextStage, async (sendEmail) => {
-        try {
-          const r = await api.updateCandidate(cand.id, { stage: nextStage, send_stage_email: sendEmail });
-          cand = r.candidate || { ...cand, stage: nextStage };
-          if (sendEmail) {
-            toast(r.email_result?.ok ? 'Đã đổi trạng thái & gửi Gmail thành công!' : (r.email_result?.error || 'Đã đổi trạng thái (chưa gửi được mail)'), r.email_result?.ok ? 'success' : 'warning');
-            const fresh = await api.getCandidateDetail(cand.id).catch(() => null);
-            if (fresh) emailLogs = fresh.email_logs || emailLogs;
-          } else {
-            toast('Đã đổi trạng thái (không gửi Gmail).', 'success');
-          }
-          renderDrawer();
-          onUpdated?.();
-        } catch (err) {
-          stageSel.value = cand.stage;
-          toast(err.message || 'Lỗi cập nhật trạng thái', 'error');
-        }
-      }, () => {
-        stageSel.value = cand.stage;
-      });
+      window.open(`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}${guest}${datesParam}`, '_blank', 'noopener');
+      toast('Đã mở Google Calendar — tạo link Meet rồi dán vào ô Link nhé!', 'info');
+    });
+    panel.querySelector('#nv-btn-open-zoom')?.addEventListener('click', () => {
+      const modeSel = panel.querySelector('#nv-sch-mode');
+      if (modeSel) modeSel.value = 'zoom';
+      window.open('https://zoom.us/start/videomeeting', '_blank', 'noopener');
+      toast('Đã mở Zoom — sao chép link phòng họp rồi dán vào ô Link nhé!', 'info');
     });
 
     // Save Portfolio & Test
@@ -471,50 +488,47 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
       }
     });
 
-    // Save Leader Evaluation
-    panel.querySelector('#nv-eval-form')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const verdict = panel.querySelector('input[name="nv-verdict"]:checked')?.value || '';
-      const comment = panel.querySelector('#nv-eval-comment').value.trim();
-      try {
-        const r = await api.updateCandidate(cand.id, {
-          leader_verdict: verdict,
-          leader_proposed_salary: panel.querySelector('#nv-eval-salary').value.trim(),
-          leader_comment: comment,
-          notes: comment,
-          send_stage_email: false,
-        });
-        cand = r.candidate || cand;
-        toast('Đã lưu đánh giá nội bộ!', 'success');
-        renderDrawer();
-        onUpdated?.();
-      } catch (err) {
-        toast(err.message || 'Lỗi lưu đánh giá', 'error');
-      }
-    });
-
-    // Save Interview & Offer (supports "Cập nhật" and "Cập nhật & Gửi Gmail")
-    const submitScheduleOffer = async (andSendEmail) => {
+    // Unified Stage-Driven Save ("Cập nhật" vs "Cập nhật & Gửi Gmail")
+    const submitFlowForm = async (andSendEmail) => {
       const saveBtn = panel.querySelector('#nv-btn-save-only');
       const sendBtn = panel.querySelector('#nv-btn-save-and-email');
+      const comment = panel.querySelector('#nv-eval-comment')?.value.trim() ?? (cand.leader_comment || cand.notes || '');
+      const payload = {
+        stage: draftStage,
+        leader_comment: comment,
+        notes: comment,
+        send_stage_email: false,
+      };
+
+      if (draftStage === 'received') {
+        const verdict = panel.querySelector('input[name="nv-verdict"]:checked')?.value || cand.leader_verdict || '';
+        payload.leader_verdict = verdict;
+        payload.leader_proposed_salary = panel.querySelector('#nv-eval-salary')?.value.trim() ?? (cand.leader_proposed_salary || '');
+      } else if (draftStage === 'interview1') {
+        const interviewVal = panel.querySelector('#nv-sch-at')?.value.trim() || cand.interview_at || '';
+        if (!interviewVal) {
+          toast('Vui lòng chọn Ngày giờ phỏng vấn trước khi cập nhật!', 'error');
+          panel.querySelector('#nv-sch-at')?.focus();
+          return;
+        }
+        payload.interview_at = interviewVal;
+        payload.interview_mode = panel.querySelector('#nv-sch-mode')?.value || 'google_meet';
+        payload.interviewer_ids = panel.querySelector('#nv-sch-interviewer')?.value || '';
+        payload.interview_location = panel.querySelector('#nv-sch-loc')?.value.trim() || '';
+      } else if (draftStage === 'offer') {
+        payload.offer_probation_salary = panel.querySelector('#nv-off-prob-sal')?.value.trim() || '';
+        payload.offer_salary = panel.querySelector('#nv-off-sal')?.value.trim() || '';
+        payload.offer_start_date = panel.querySelector('#nv-off-start')?.value.trim() || cand.offer_start_date || '';
+        payload.offer_deadline = panel.querySelector('#nv-off-deadline')?.value.trim() || cand.offer_deadline || '';
+        payload.offer_probation = panel.querySelector('#nv-off-prob')?.value.trim() || '';
+      }
+
       if (saveBtn) saveBtn.disabled = true;
       if (sendBtn) sendBtn.disabled = true;
       try {
-        const interviewVal = panel.querySelector('#nv-sch-at').value.trim() || cand.interview_at || '';
-        const offStartVal = panel.querySelector('#nv-off-start').value.trim() || cand.offer_start_date || '';
-        const offDeadlineVal = panel.querySelector('#nv-off-deadline').value.trim() || cand.offer_deadline || '';
-        const r = await api.updateCandidate(cand.id, {
-          interview_at: interviewVal,
-          interview_mode: panel.querySelector('#nv-sch-mode').value,
-          interviewer_ids: panel.querySelector('#nv-sch-interviewer').value,
-          interview_location: panel.querySelector('#nv-sch-loc').value.trim(),
-          offer_probation_salary: panel.querySelector('#nv-off-prob-sal').value.trim(),
-          offer_salary: panel.querySelector('#nv-off-sal').value.trim(),
-          offer_start_date: offStartVal,
-          offer_deadline: offDeadlineVal,
-          send_stage_email: false,
-        });
-        cand = r.candidate || cand;
+        const r = await api.updateCandidate(cand.id, payload);
+        cand = r.candidate || { ...cand, ...payload };
+        draftStage = normalizeStageKey(cand.stage);
         if (andSendEmail) {
           const mailRes = await api.resendCandidateEmail(cand.id);
           toast(
@@ -524,23 +538,23 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
           const fresh = await api.getCandidateDetail(cand.id).catch(() => null);
           if (fresh?.email_logs) emailLogs = fresh.email_logs;
         } else {
-          toast('Đã cập nhật Lịch phỏng vấn & Thông tin Offer!', 'success');
+          toast('Đã cập nhật hồ sơ ứng viên!', 'success');
         }
         renderDrawer();
         onUpdated?.();
       } catch (err) {
-        toast(err.message || 'Lỗi lưu thông tin lịch', 'error');
+        toast(err.message || 'Lỗi cập nhật hồ sơ', 'error');
         if (saveBtn) saveBtn.disabled = false;
         if (sendBtn && cand.email) sendBtn.disabled = false;
       }
     };
 
-    panel.querySelector('#nv-schedule-form')?.addEventListener('submit', (e) => {
+    panel.querySelector('#nv-flow-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
-      submitScheduleOffer(false);
+      submitFlowForm(false);
     });
     panel.querySelector('#nv-btn-save-and-email')?.addEventListener('click', () => {
-      submitScheduleOffer(true);
+      submitFlowForm(true);
     });
 
     // Resend email inside drawer
